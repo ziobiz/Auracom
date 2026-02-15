@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationIcon></ApplicationIcon>
+    <!-- 32비트 빌드: Jet.OLEDB.4.0 사용 가능. ACE 미설치 시에도 AuraComDB.mdb 저장/조회 가능 -->
+    <PlatformTarget>x86</PlatformTarget>
+    <!-- 어셈블리 특성 중복 방지: Properties/AssemblyInfo.cs에서만 정의 -->
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
+  </PropertyGroup>
+
+  <!-- 빌드에서 제외: 백업 폴더, 하위 프로젝트(Tools), obj (어셈블리 특성 중복 방지) -->
+  <ItemGroup>
+    <Compile Remove="백업_*\**" />
+    <Compile Remove="諛깆뾽_20260213\**" />
+    <Compile Remove="Backup_*\**" />
+    <Compile Remove="obj\**" />
+    <Compile Remove="Tools\**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.Data.OleDb" Version="8.0.0" />
+    <PackageReference Include="System.IO.Ports" Version="8.0.0" />
+  </ItemGroup>
+</Project>
+

@@ -1,0 +1,29 @@
+END-USER LICENSE AGREEMENT FOR AuraCom 
+
+This End-User License Agreement (¡°LA¡±) is a legal agreement between you and AURA System Corporation with respect to Auracom Software Product("This PRODUCT") set forth above including a computer software, the related media, printed materials and "on-line" or e-mail documents. By installing, copying or otherwise using This PRODUCT, you agree to be bound by the terms of this ¡°LA¡±. If you do not agree to the terms of this ¡°LA¡±, you may not use this PRODUCT. 
+
+The Software Product is protected by copyright laws and international copyright treaties, as well as other intellectual property laws and treaties. The Software Product is licensed, not sold. 
+
+1. GRANT OF LICENSE. 
+AURA System Corporation grants you that you may install and use one copy of this PRODUCT as long as you gain the license to use AuraCom properly 
+
+2. LIMITATION 
+The license information has to be marked on all copies of this product. 
+You may not distribute the copies of this product to the 3rd parties. 
+You may not reverse engineer, decompile, or disassemble this PRODUCT except the explicitly permitted limits in the related laws 
+You may not sell, rent or lease this PRODUCT. 
+You have to use this PRODUCT just for your personal purpose. 
+
+3. Termination 
+Without prejudice to any other rights, AURA System Corporation may terminate this ¡°LA¡± if you fail to comply with the terms and conditions of it. In such event, you must destroy all copies of this PRODUCT. 
+
+4. COPYRIGHT 
+The title and copyrights in and to this PRODUCT and any copies of it are owned by AURA System. 
+All title and copyrights to the contents that you access by using this PRODUCT belong to the company originally owning them. The contents are protected by copyright laws and other international treaties.  
+5. No Other Warranty 
+End-Users are responsible for any and all damages arising out of the use of or practice of this PRODUCT. 
+To the maximum extent permitted by applicable law, AURA System disclaim all other warranties and remedies, either express or implied, including ,without limitation, implied warranties of merchantability and fitness for a particular purpose and against infringement
+
+6. No Liability for Consequential Damages 
+To the maximum extent permitted by applicable law, in no event shall AURA System be liable for any damages whatsoever (including, without limitation, incidental, consequential, or indirect damages for loss of business profits or any other pecuniary loss) arising out of inability to use or be aware of this PRODUCT, even if BR System has been advised of the possibility of such damages. 
+You may have others which vary from jurisdiction to jurisdiction. 
