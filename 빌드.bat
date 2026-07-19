@@ -1,17 +1,25 @@
 @echo off
-chcp 65001 >nul
 cd /d "%~dp0"
-echo 실행 중인 AuraComNext를 종료한 후 빌드합니다...
-taskkill /IM AuraComNext.exe /F 2>nul
-timeout /t 2 /nobreak >nul
-echo.
-dotnet build
+
+echo [AuraComNext] Stopping previous instance...
+taskkill /IM AuraComNext.exe /F >nul 2>&1
+timeout /t 1 /nobreak >nul
+
+where dotnet >nul 2>&1
 if errorlevel 1 (
-    echo.
-    echo 빌드 실패. Visual Studio에서 AuraComNext.sln을 열고 빌드해 보세요.
+    echo [ERROR] dotnet not found. Install .NET 8 SDK:
+    echo https://dotnet.microsoft.com/download/dotnet/8.0
     pause
     exit /b 1
 )
-echo.
-echo 빌드 완료.
+
+echo [AuraComNext] Building...
+dotnet build
+if errorlevel 1 (
+    echo [ERROR] Build failed.
+    pause
+    exit /b 1
+)
+
+echo [AuraComNext] Build OK.
 pause

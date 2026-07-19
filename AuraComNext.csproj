@@ -20,11 +20,18 @@
     <Compile Remove="Backup_*\**" />
     <Compile Remove="obj\**" />
     <Compile Remove="Tools\**" />
+    <Compile Remove="utill\**" />
   </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="System.Data.OleDb" Version="8.0.0" />
     <PackageReference Include="System.IO.Ports" Version="8.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="Assets\**\*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
   </ItemGroup>
 </Project>
 

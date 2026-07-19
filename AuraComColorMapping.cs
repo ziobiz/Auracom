@@ -41,11 +41,14 @@ public static class AuraComColorMapping
         var s = colorStr.Trim();
         if (int.TryParse(s, out var num) && num >= 0 && num <= 100)
             return ValueToColorName(num);
+        // AuraCom English uses "Indigo" for the deep blue-violet band
+        if (s.Equals("Indigo", StringComparison.OrdinalIgnoreCase))
+            return "Indigo";
         return s;
     }
 
     /// <summary>
-    /// 차트/막대 표시용 색 이름 → RGB. 오라콤 6색에 맞춘 대표색.
+    /// 차트/막대 표시용 색 이름 → RGB. 오라콤 6색(+Indigo)에 맞춘 대표색.
     /// </summary>
     public static Color GetDisplayColor(string colorName)
     {
@@ -58,6 +61,7 @@ public static class AuraComColorMapping
             "Yellow" => Color.FromArgb(220, 200, 50),
             "Green" => Color.FromArgb(80, 160, 80),
             "Violet" => Color.FromArgb(140, 80, 180),
+            "Indigo" => Color.FromArgb(70, 70, 180),
             "Blue" => Color.FromArgb(0, 120, 190),
             _ => Color.FromArgb(0, 120, 190)
         };

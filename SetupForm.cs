@@ -36,7 +36,6 @@ public class SetupForm : Form
     private TableLayoutPanel _emailLayout = null!;
     private Button _btnSure = null!;
     private Button _btnCancel = null!;
-    private bool _appliedInSession;
 
     /// <summary>선택된 COM 포트 이름 (예: "COM3").</summary>
     public string PortName => _comboPort.SelectedItem?.ToString() ?? "";
@@ -58,7 +57,6 @@ public class SetupForm : Form
     {
         InitializeComponent();
         SelectedFirstScreenSlot = FirstScreenImageConfig.GetCurrentSlot();
-        _appliedInSession = false;
 
         if (!string.IsNullOrWhiteSpace(currentPort))
         {
@@ -487,7 +485,6 @@ public class SetupForm : Form
         // 현재 선택된 테마 기준으로 미리보기 초기화
         UpdateThemePreview(currentTheme);
 
-        // 적용 시 테마 탭이면 선택한 테마 저장 및 메인 폼에 반영
         void ApplyThemeIfSelected()
         {
             foreach (Control c in themeListPanel.Controls)
@@ -503,9 +500,47 @@ public class SetupForm : Form
             }
         }
 
+        // 모든 탭 설정을 한꺼번에 반영 (적용/확인 공통)
+        bool ApplyAllSettings(bool showMessage)
+        {
+            if (!EnsurePasswordConfirmed()) return false;
+
+            // 1) 첫 화면 슬롯
+            for (int i = 0; i < _radioSlots.Length; i++)
+            {
+                if (_radioSlots[i].Checked)
+                {
+                    SelectedFirstScreenSlot = i + 1;
+                    FirstScreenImageConfig.SetCurrentSlot(i + 1);
+                    if (Owner is MainForm mainFs)
+                        mainFs.RefreshFirstScreenFromSlot(SelectedFirstScreenSlot);
+                    break;
+                }
+            }
+
+            // 2) 포트·타이머
+            if (Owner is MainForm mainSerial)
+                mainSerial.ApplySerialFromDialog(PortName, TimerSeconds);
+            else
+                SerialSettings.Save(PortName, TimerSeconds);
+
+            // 3) 테마
+            ApplyThemeIfSelected();
+
+            // 4) 이메일
+            SaveEmailSettingsFromForm();
+
+            if (showMessage)
+            {
+                var msg = $"설정을 적용했습니다.\r\n\r\n• 포트: {PortName}\r\n• 타이머: {TimerSeconds}초\r\n• 첫 화면: 슬롯 {SelectedFirstScreenSlot}";
+                MessageBox.Show(this, msg, "적용", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            return true;
+        }
+
         var instructionAboveButtons = new Label
         {
-            Text = "선택 및 설정 후 [적용], 그리고 [확인] 시 첫 화면에 반영됩니다.",
+            Text = "선택 및 설정 후 [적용] 또는 [확인]을 누르면 반영됩니다.",
             Dock = DockStyle.Top,
             Height = 28,
             TextAlign = ContentAlignment.MiddleLeft,
@@ -515,60 +550,60 @@ public class SetupForm : Form
         };
         var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 44, Padding = new Padding(8) };
         var btnApply = new Button { Text = "적용", Width = 80 };
-        btnApply.Click += (_, _) =>
-        {
-            // 테마 탭일 때: 선택한 테마 저장 및 메인 폼 반영
-            if (_tabs.SelectedIndex == 3)
-            {
-                ApplyThemeIfSelected();
-                MessageBox.Show(this, "테마가 적용되었습니다.", "적용", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
-            // 이메일 탭일 때: 비밀번호 확인 후 이메일 설정 저장
-            if (_tabs.SelectedIndex == 2)
-            {
-                if (!EnsurePasswordConfirmed()) return;
-                SaveEmailSettingsFromForm();
-                MessageBox.Show(this, "이메일 설정을 저장했습니다.", "적용", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
-            _appliedInSession = true;
-            for (int i = 0; i < _radioSlots.Length; i++)
-            {
-                if (_radioSlots[i].Checked)
-                {
-                    SelectedFirstScreenSlot = i + 1;
-                    FirstScreenImageConfig.SetCurrentSlot(i + 1);
-                    if (Owner is MainForm main)
-                        main.RefreshFirstScreenFromSlot(SelectedFirstScreenSlot);
-                    break;
-                }
-            }
-        };
+        btnApply.Click += (_, _) => ApplyAllSettings(showMessage: true);
+
         var btnResetTheme = new Button { Text = "기본으로 복원", Width = 110 };
         btnResetTheme.Click += (_, _) =>
         {
-            // 테마 탭에서만 동작: 원래 기본 디자인 색상으로 복원
-            if (_tabs.SelectedIndex != 3)
-                return;
-
-            ThemeConfig.SetCurrentTheme(AppTheme.Default);
-            foreach (Control c in themeListPanel.Controls)
+            var tab = _tabs.SelectedIndex;
+            if (tab == 3)
             {
-                if (c is RadioButton rb && rb.Tag is AppTheme theme && theme == AppTheme.Default)
+                ThemeConfig.SetCurrentTheme(AppTheme.Default);
+                foreach (Control c in themeListPanel.Controls)
                 {
-                    rb.Checked = true;
-                    break;
+                    if (c is RadioButton rb && rb.Tag is AppTheme theme && theme == AppTheme.Default)
+                    {
+                        rb.Checked = true;
+                        break;
+                    }
                 }
+                if (Owner is MainForm main)
+                    main.RefreshTheme();
+                UpdateThemePreview(AppTheme.Default);
+                MessageBox.Show(this, "기본 테마(처음 디자인)로 복원되었습니다.", "테마 복원", MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+                return;
             }
 
-            if (Owner is MainForm main)
-                main.RefreshTheme();
+            if (tab == 1)
+            {
+                _comboPort.SelectedIndex = 0;
+                for (int i = 0; i < _comboTimer.Items.Count; i++)
+                {
+                    if (_comboTimer.Items[i]?.ToString() == "5")
+                    {
+                        _comboTimer.SelectedIndex = i;
+                        break;
+                    }
+                }
+                if (Owner is MainForm main)
+                    main.ApplySerialFromDialog("COM1", 5);
+                MessageBox.Show(this, "포트·타이머를 기본값(COM1 / 5초)으로 복원했습니다.", "기본으로 복원",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
 
-            UpdateThemePreview(AppTheme.Default);
-
-            MessageBox.Show(this, "기본 테마(처음 디자인)로 복원되었습니다.", "테마 복원", MessageBoxButtons.OK,
-                MessageBoxIcon.Information);
+            if (tab == 0)
+            {
+                if (_radioSlots.Length > 0)
+                    _radioSlots[0].Checked = true;
+                SelectedFirstScreenSlot = 1;
+                FirstScreenImageConfig.SetCurrentSlot(1);
+                if (Owner is MainForm main)
+                    main.RefreshFirstScreenFromSlot(1);
+                MessageBox.Show(this, "첫 화면을 슬롯 1로 복원했습니다.", "기본으로 복원",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
         };
 
         _btnCancel = new Button { Text = "취소", Width = 80 };
@@ -576,27 +611,7 @@ public class SetupForm : Form
         _btnSure = new Button { Text = "확인", Width = 80 };
         _btnSure.Click += (_, _) =>
         {
-            // 테마 탭이면 선택한 테마 적용
-            if (_tabs.SelectedIndex == 3)
-                ApplyThemeIfSelected();
-            // 비밀번호 확인 후 이메일 설정 저장
-            if (!EnsurePasswordConfirmed()) return;
-            SaveEmailSettingsFromForm();
-            // 화면 탭에서 적용을 눌렀을 때만 첫 화면 이미지 반영
-            if (_appliedInSession)
-            {
-                for (int i = 0; i < _radioSlots.Length; i++)
-                {
-                    if (_radioSlots[i].Checked)
-                    {
-                        SelectedFirstScreenSlot = i + 1;
-                        FirstScreenImageConfig.SetCurrentSlot(i + 1);
-                        if (Owner is MainForm main)
-                            main.RefreshFirstScreenFromSlot(SelectedFirstScreenSlot);
-                        break;
-                    }
-                }
-            }
+            if (!ApplyAllSettings(showMessage: false)) return;
             DialogResult = DialogResult.OK;
             Close();
         };

@@ -11,3 +11,10 @@ obj/
 [Rr]elease/
 x64/
 x86/
+
+# Local scratch / screenshots / temp tools
+Tools/_*/
+.tmp*/
+_run_test.*
+*.log
+Serial/*.dmswks9

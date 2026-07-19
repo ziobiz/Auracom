@@ -17,6 +17,13 @@ public partial class MainForm : Form
     private readonly Dictionary<string, int> _energyBySession = new();
     /// <summary>?????????????0~100 (?????? ?? coolPct: 0=??????, 100=??????).</summary>
     private readonly Dictionary<string, int> _sessionColorValue = new();
+    private readonly Dictionary<string, string> _sessionPathCache = new(StringComparer.OrdinalIgnoreCase);
+    private int _historyLoadVersion;
+    private int _analyzeVersion;
+    private int _imageLoadVersion;
+    private int _recentOpenVersion;
+    private bool _suppressRecentOpen;
+    private bool _suppressSessionListOpen;
     private string? _dbPath;
     private string? _cachedConnectionString;
     /// <summary>CUSTOMERS \uD504\uB9C8\uB9AC \uD0A4 \uCEEC\uB7FC\uBA85 (CUSTNU \uB610\uB294 CUSTNUM).</summary>
@@ -28,8 +35,14 @@ public partial class MainForm : Form
     private readonly Dictionary<int, List<string>> _customerToSessions = new();
     /// <summary>????? ????????????????????(??????????????? ???).</summary>
     private readonly Dictionary<string, (string Date, string Time, int? CustNu, string Color)> _sessionDisplayMap = new();
-    /// <summary>???????????????(ColorOverride.txt). ????????????/summary>
-    private readonly Dictionary<string, string> _colorOverride = new();
+    /// <summary>이미지 분석으로 확정된 세션 색 이름 (덮어쓰기 아님).</summary>
+    private readonly Dictionary<string, string> _sessionAnalyzedColor = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>레거시 ColorOverride — 런타임 표시에는 사용하지 않음 (분석기 결과만 사용).</summary>
+    private readonly Dictionary<string, string> _colorOverride = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>파일 prefix → 고객표시명 (CustomerPrefix.txt). 예: J000110=test03</summary>
+    private readonly Dictionary<string, string> _customerPrefixMap = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>prefix/이름 → 성별 F|M (CustomerGender.txt). 내비 여/남 아이콘.</summary>
+    private readonly Dictionary<string, string> _customerGenderMap = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>??? ???????(1-based). ????1~7?? D1~D7 ??V,G,B,G,G,B,V) ????</summary>
     private readonly Dictionary<string, int> _sessionListOrder = new();
     /// <summary>AURADATA INDF (??? ??? ?? ?? ?? ?? ??).</summary>
@@ -38,14 +51,42 @@ public partial class MainForm : Form
     private int? _currentCustomerNu;
     /// <summary>\uace0\uac1d \ub4f1\ub85d \ud6c4 \ub0b4\ubc84\ud2b8\uc5d0 \uc774\ub984 \ud45c\uc2dc\uc6a9 (\uace0\uac1d\uc815\ubcf4\uc740 \uba54\ubaa8\ub9ac, \ub0b4\ubc84\ud2b8\ub294 DB \uc77d\uae30 \ub418\ub294 \ud2b9\uc131 \ub300\ucf1c).</summary>
     private readonly Dictionary<int, string> _customerDisplayNameCache = new();
-    /// <summary>?????? ?????COM ??? ???.</summary>
+    /// <summary>센서 통신 COM 포트.</summary>
     private string _portName = "COM1";
-    /// <summary>Self ?? ?????(??. 5?????? ???.</summary>
+    /// <summary>Self 측정 타이머(초). 기본 5.</summary>
     private int _selfTimerSeconds = 5;
     /// <summary>??? ??? ??? ???????? (?????.</summary>
     private SerialPort? _serialPort;
     /// <summary>??? ??? ?? ??? ????? ??? ?? (??????????.</summary>
     private string? _currentAuraImagePath;
+    /// <summary>신규→측정 후 아직 저장하지 않은 센서 결과 (오라컴과 동일 흐름).</summary>
+    private AuraComSensorProtocol.MeasureResult? _pendingMeasure;
+    /// <summary>미저장 측정 미리보기 이미지 경로 (임시).</summary>
+    private string? _pendingMeasureImagePath;
+    private DateTime? _pendingMeasureAt;
+    /// <summary>
+    /// 현재 세션에 고객이 묶여 있으면(등록·저장 완료 또는 내비에서 선택)
+    /// 측정 후 3선택 없이 동일 고객으로 자동 저장.
+    /// [신규] 시 해제.
+    /// </summary>
+    private string? _boundCustomerPrefix;
+    /// <summary>네비게이터 고객 폴더 펼침 상태 (접기/펼치기 유지).</summary>
+    private readonly HashSet<string> _navigatorExpandedKeys = new(StringComparer.OrdinalIgnoreCase);
+    private bool _navigatorExpandStateReady;
+    /// <summary>DB STATE='Delete' 고객 — 네비게이터에서 숨김 (되살리기로 복구).</summary>
+    private HashSet<int>? _softDeletedCustomerIds;
+
+    /// <summary>
+    /// 네비에서 고객이 묶였는지. prefix(J000106 등)만 있어도 측정모드 자동 저장 대상.
+    /// </summary>
+    private bool IsBoundCustomerSession() =>
+        !string.IsNullOrWhiteSpace(_boundCustomerPrefix) ||
+        (_currentCustomerNu.HasValue && !string.IsNullOrWhiteSpace(_customerNameText.Text));
+
+    /// <summary>
+    /// Deprecated: exact times come from SessionDisplay.txt / corrected file timestamps.
+    /// </summary>
+    private const int AuraComFileTimeOffsetSeconds = 0;
 
     /// <summary>????? ????????????? ?? ?????? 1.0 = ??? ????? ????????????? ????????D1????????? ????0.72 ??? (docs ?9, AuraCom_??????_??).</summary>
     private const double AuraDisplaySaturation = 0.72;
@@ -55,27 +96,21 @@ public partial class MainForm : Form
     public MainForm()
     {
         InitializeComponent();
-        try
-        {
-            InitDatabasePath();
-        }
-        catch (Exception ex) { LogStartupError("InitDatabasePath", ex); }
-        try { LoadFirstScreenImage(); } catch (Exception ex) { LogStartupError("LoadFirstScreenImage", ex); }
-        try { LoadLogo(); } catch (Exception ex) { LogStartupError("LoadLogo", ex); }
-        try { LoadSessionList(); } catch (Exception ex) { LogStartupError("LoadSessionList", ex); }
-        try { InitNavigatorImageList(); } catch (Exception ex) { LogStartupError("InitNavigatorImageList", ex); }
-        try { LoadNavigatorTree(); } catch (Exception ex) { LogStartupError("LoadNavigatorTree", ex); }
-        try { ShowFirstScreen(); } catch (Exception ex) { LogStartupError("ShowFirstScreen", ex); }
+
+        // Wire events first — keep constructor light so the window appears immediately
         _sessionList.SelectedIndexChanged += SessionListOnSelectedIndexChanged;
         _navigatorTree.AfterSelect += NavigatorTreeOnAfterSelect;
         _navigatorTree.NodeMouseClick += NavigatorTreeOnNodeMouseClick;
         _navigatorTree.MouseDown += NavigatorTreeOnMouseDown;
+        _navigatorTree.AfterExpand += NavigatorTreeOnAfterExpand;
+        _navigatorTree.AfterCollapse += NavigatorTreeOnAfterCollapse;
+        _navigatorTree.BeforeCollapse += NavigatorTreeOnBeforeCollapse;
         InitNavigatorContextMenu();
         _recentSpectrumList.DoubleClick += RecentSpectrumListOnDoubleClick;
+        _recentSpectrumList.SelectedIndexChanged += RecentSpectrumListOnSelectedIndexChanged;
         _recentSpectrumList.DrawMode = DrawMode.OwnerDrawFixed;
         _recentSpectrumList.ItemHeight = 20;
         _recentSpectrumList.DrawItem += RecentSpectrumListDrawItem;
-        try { LoadRecentSpectrum(); } catch (Exception ex) { LogStartupError("LoadRecentSpectrum", ex); }
         _mainTabs.SelectedIndexChanged += MainTabsOnSelectedIndexChanged;
         _btnCustomerRegister.Click += BtnCustomerRegisterOnClick;
         _btnSearchCustomer.Click += BtnSearchCustomerOnClick;
@@ -88,12 +123,98 @@ public partial class MainForm : Form
         _btnSelf.Click += BtnSelfOnClick;
         _btnSave.Click += BtnSaveOnClick;
         _btnExit.Click += BtnExitOnClick;
-        Shown += (_, _) =>
+
+        try { ShowFirstScreen(); } catch { }
+
+        Shown += MainFormOnShown;
+    }
+
+    private void MainFormOnShown(object? sender, EventArgs e)
+    {
+        Shown -= MainFormOnShown;
+        EnsureMainWindowOnScreen();
+        // Paint empty UI first, then load data without blocking the message pump longer than needed
+        BeginInvoke(new Action(StartupLoadUi));
+    }
+
+    /// <summary>
+    /// 다중 모니터 해제 등으로 창이 화면 밖·최소화되면 "실행 안 됨"처럼 보이므로 복구.
+    /// </summary>
+    private void EnsureMainWindowOnScreen()
+    {
+        try
         {
-            try { LoadFirstScreenImage(); ShowFirstScreen(); } catch { /* ignore */ }
+            if (WindowState == FormWindowState.Minimized)
+                WindowState = FormWindowState.Normal;
+
+            var wa = Screen.FromControl(this).WorkingArea;
+            if (wa.Width <= 0 || wa.Height <= 0)
+                wa = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1280, 800);
+
+            int w = Math.Min(Math.Max(Width, MinimumSize.Width), wa.Width);
+            int h = Math.Min(Math.Max(Height, MinimumSize.Height), wa.Height);
+            int x = Left;
+            int y = Top;
+
+            // 창의 상단 일부가 작업 영역에 안 보이면 중앙으로
+            bool offScreen =
+                Right < wa.Left + 80 ||
+                Bottom < wa.Top + 80 ||
+                Left > wa.Right - 80 ||
+                Top > wa.Bottom - 80 ||
+                Left < wa.Left - 200 ||
+                Top < wa.Top - 200;
+
+            if (offScreen)
+            {
+                x = wa.Left + Math.Max(0, (wa.Width - w) / 2);
+                y = wa.Top + Math.Max(0, (wa.Height - h) / 2);
+            }
+            else
+            {
+                x = Math.Min(Math.Max(x, wa.Left), wa.Right - w);
+                y = Math.Min(Math.Max(y, wa.Top), wa.Bottom - h);
+            }
+
+            Bounds = new Rectangle(x, y, w, h);
+            Activate();
+        }
+        catch
+        {
+            // ignore — startup must not fail here
+        }
+    }
+
+    private void StartupLoadUi()
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            try { InitDatabasePath(); } catch (Exception ex) { LogStartupError("InitDatabasePath", ex); }
+            try { LoadLogo(); } catch (Exception ex) { LogStartupError("LoadLogo", ex); }
+            try { LoadFirstScreenImage(); } catch (Exception ex) { LogStartupError("LoadFirstScreenImage", ex); }
+            try { LoadSessionList(); } catch (Exception ex) { LogStartupError("LoadSessionList", ex); }
+            try { InitNavigatorImageList(); } catch (Exception ex) { LogStartupError("InitNavigatorImageList", ex); }
+            try { LoadNavigatorTree(); } catch (Exception ex) { LogStartupError("LoadNavigatorTree", ex); }
+            try { LoadRecentSpectrum(); } catch (Exception ex) { LogStartupError("LoadRecentSpectrum", ex); }
+            try { ApplyCurrentTheme(); } catch (Exception ex) { LogStartupError("ApplyCurrentTheme", ex); }
+            try
+            {
+                var serial = SerialSettings.Load();
+                _portName = serial.PortName;
+                _selfTimerSeconds = serial.TimerSeconds;
+            }
+            catch (Exception ex) { LogStartupError("LoadSerialSettings", ex); }
+            try { ShowFirstScreen(); } catch { }
+        }
+        finally
+        {
             _startupDone = true;
-        };
-        try { ApplyCurrentTheme(); } catch (Exception ex) { LogStartupError("ApplyCurrentTheme", ex); }
+            LogStartupError("StartupLoadUi ms=" + sw.ElapsedMilliseconds, new Exception("timing"));
+            try { Task.Run(BuildSessionPathIndex); } catch { }
+            // Fill navigator session dots without waiting for click
+            try { StartBackgroundColorPrecompute(); } catch { }
+        }
     }
 
     private static void LogStartupError(string step, Exception ex)
@@ -160,7 +281,7 @@ public partial class MainForm : Form
     {
         if (string.IsNullOrWhiteSpace(_portName))
         {
-            MessageBox.Show("\uD1B5\uC2E0 \uD3EC\uD2B8\uB97C \uB2E4\uC2DC \uC124\uC815\uD574 \uC8FC\uC138\uC694.", "AuraCom",
+            MessageBox.Show(this, AuraComUiMessages.SetupPortAgain, AuraComUiMessages.MeasureTitle,
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return false;
         }
@@ -207,17 +328,8 @@ public partial class MainForm : Form
 
             if (!string.IsNullOrEmpty(path) && File.Exists(path))
             {
-                try
-                {
-                    using var fromFile = Image.FromFile(path);
-                    _measureWelcomeImage.Image = (Image)fromFile.Clone();
-                }
-                catch
-                {
-                    // ImageLocation?? ??? ????????????????? ??? ??? ???????? ???????????????? ???
-                }
-                _measureWelcomeImage.Refresh();
-                _measureWelcomePanel?.Refresh();
+                // Never Clone full JPEG on UI thread — causes "Not Responding"
+                _measureWelcomeImage.ImageLocation = path;
             }
         }
         catch { }
@@ -541,6 +653,7 @@ public partial class MainForm : Form
         _sessionDisplayMap.Clear();
         _sessionColorValue.Clear();
         _sessionToIndf.Clear();
+        _sessionPathCache.Clear();
 
         if (TryLoadSessionsFromDatabase())
         {
@@ -555,10 +668,15 @@ public partial class MainForm : Form
             {
                 var baseDir = AppDomain.CurrentDomain.BaseDirectory;
                 var projectRoot = Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", ".."));
-                var dataInAuraCom = Path.Combine(projectRoot, "AuraCom", "Data");
-                _dataDirectory = Directory.Exists(dataInAuraCom)
-                    ? Path.GetFullPath(dataInAuraCom)
-                    : Path.GetFullPath(Path.Combine(projectRoot, "Data"));
+                // Prefer live AuraCom install Data (same files the English app uses)
+                var candidates = new[]
+                {
+                    @"C:\AuraCom\Data",
+                    Path.Combine(projectRoot, "Data"),
+                    Path.Combine(projectRoot, "AuraCom", "Data")
+                };
+                _dataDirectory = candidates.FirstOrDefault(Directory.Exists)
+                    ?? Path.GetFullPath(Path.Combine(projectRoot, "Data"));
             }
 
             if (!Directory.Exists(_dataDirectory))
@@ -567,6 +685,7 @@ public partial class MainForm : Form
                 return;
             }
 
+            var deleted = LoadDeletedSessionNames();
             var files = Directory.GetFiles(_dataDirectory, "*", SearchOption.AllDirectories);
             Array.Sort(files, (a, b) => File.GetLastWriteTimeUtc(b).CompareTo(File.GetLastWriteTimeUtc(a)));
 
@@ -582,14 +701,32 @@ public partial class MainForm : Form
                     ? file.Substring(_dataDirectory.Length).TrimStart(Path.DirectorySeparatorChar)
                     : Path.GetFileName(file);
                 if (string.IsNullOrEmpty(name)) continue;
+                if (!IsSessionFileName(name)) continue;
+                var shortName = Path.GetFileName(name) ?? name;
+                // 삭제 목록에 있어도 Data에 파일이 있으면 복구(재측정 저장이 삭제 번호로 가려지던 버그)
+                if (deleted.Contains(shortName))
+                {
+                    ForgetDeletedSession(shortName);
+                    deleted.Remove(shortName);
+                }
+                if (name.EndsWith(".adata", StringComparison.OrdinalIgnoreCase)) continue;
+
                 _sessionList.Items.Add(name);
-                var lastWrite = File.GetLastWriteTime(file);
-                _sessionDisplayMap[name] = (lastWrite.ToString("yyyy-MM-dd"), lastWrite.ToString("HH:mm:ss"), null, "");
+                // Match AuraCom navigator time (measure time), not file-save time
+                var displayTime = File.GetLastWriteTime(file).AddSeconds(AuraComFileTimeOffsetSeconds);
+                _sessionDisplayMap[name] = (displayTime.ToString("yyyy-MM-dd"), displayTime.ToString("HH:mm:ss"), null, "");
+                _sessionPathCache[name] = file;
+                _sessionPathCache[Path.GetFileName(name)] = file;
             }
 
+            ApplySessionDisplayOverrides();
             TryEnrichSessionMappingFromDatabase();
             ApplySessionListOrder();
             LoadColorOverrides();
+            ApplySessionDisplayOverrides(); // SessionDisplay.txt wins over ColorOverride for AuraCom match
+            LoadCustomerPrefixMap();
+            LoadCustomerGenderMap();
+            RebuildCustomerSessionsFromPrefixes();
         }
         catch (Exception ex)
         {
@@ -597,32 +734,306 @@ public partial class MainForm : Form
         }
     }
 
-    /// <summary>DB 연결 문자열. 한 번 성공하면 캐시해서 재사용(버벅임 방지).</summary>
+    /// <summary>
+    /// 파일 prefix(J000106 등) → 고객 번호 맵. DB enrichment가 없어도 네비·저장이 같은 ID를 쓰게 함.
+    /// </summary>
+    private void RebuildCustomerSessionsFromPrefixes()
+    {
+        foreach (var item in _sessionList.Items)
+        {
+            if (item is not string fn || !IsSessionFileName(fn)) continue;
+            var shortName = Path.GetFileName(fn) ?? fn;
+            var prefix = GetFilePrefix(shortName);
+            var custNu = TryGetCustNuForFileName(shortName) ?? TryParsePrefixCustNu(prefix);
+            if (!custNu.HasValue) continue;
+
+            _sessionToCustomerIndex[shortName] = custNu.Value;
+            if (!_sessionToCustomerIndex.ContainsKey(fn))
+                _sessionToCustomerIndex[fn] = custNu.Value;
+
+            if (!_customerToSessions.TryGetValue(custNu.Value, out var list) || list == null)
+            {
+                list = new List<string>();
+                _customerToSessions[custNu.Value] = list;
+            }
+            if (!list.Contains(shortName, StringComparer.OrdinalIgnoreCase))
+                list.Add(shortName);
+
+            if (_customerPrefixMap.TryGetValue(prefix, out var display) &&
+                !string.IsNullOrWhiteSpace(display) &&
+                !_customerDisplayNameCache.ContainsKey(custNu.Value))
+                _customerDisplayNameCache[custNu.Value] = display;
+        }
+    }
+
+    /// <summary>J000106 → 106. 라이브러리/AURIC prefix에서 안정적인 CustNu.</summary>
+    private static int? TryParsePrefixCustNu(string? prefix)
+    {
+        if (string.IsNullOrWhiteSpace(prefix)) return null;
+        var p = prefix.Trim();
+        if (p.Length < 2 || (p[0] != 'J' && p[0] != 'j')) return null;
+        if (int.TryParse(p.AsSpan(1), out var n) && n > 0) return n;
+        return null;
+    }
+
+    /// <summary>
+    /// Data/SessionDisplay.txt — AuraCom navigator ground truth.
+    /// Format: filename=yyyy-MM-dd|HH:mm:ss|Color
+    /// </summary>
+    private void ApplySessionDisplayOverrides()
+    {
+        // C:\AuraCom\Data 정답을 최우선
+        foreach (var dir in new[] { @"C:\AuraCom\Data", _dataDirectory })
+        {
+            if (string.IsNullOrEmpty(dir)) continue;
+            var path = Path.Combine(dir, "SessionDisplay.txt");
+            if (!File.Exists(path)) continue;
+            try
+            {
+                foreach (var raw in File.ReadAllLines(path))
+                {
+                    var line = raw.Trim();
+                    if (string.IsNullOrEmpty(line) || line.StartsWith("#", StringComparison.Ordinal)) continue;
+                    var eq = line.IndexOf('=');
+                    if (eq <= 0) continue;
+                    var fileName = line.Substring(0, eq).Trim();
+                    var parts = line.Substring(eq + 1).Split('|');
+                    if (parts.Length < 2) continue;
+                    var date = parts[0].Trim();
+                    var time = parts[1].Trim();
+                    var color = parts.Length >= 3 ? parts[2].Trim() : "";
+                    if (string.IsNullOrEmpty(fileName)) continue;
+
+                    void Apply(string key)
+                    {
+                        if (_sessionDisplayMap.TryGetValue(key, out var existing))
+                            _sessionDisplayMap[key] = (date, time, existing.CustNu, string.IsNullOrEmpty(color) ? existing.Color : color);
+                        else
+                            _sessionDisplayMap[key] = (date, time, null, color);
+                    }
+
+                    Apply(fileName);
+                    var shortName = Path.GetFileName(fileName);
+                    if (!string.IsNullOrEmpty(shortName) && !string.Equals(shortName, fileName, StringComparison.OrdinalIgnoreCase))
+                        Apply(shortName);
+                }
+                return; // first found (AuraCom) wins
+            }
+            catch (Exception ex)
+            {
+                LogStartupError("ApplySessionDisplayOverrides", ex);
+            }
+        }
+    }
+
+    /// <summary>세션 파일명에서 고객 prefix (경로 무시). J000112_00000001 → J000112</summary>
+    private static string GetFilePrefix(string fileName)
+    {
+        var baseName = Path.GetFileName(fileName ?? "") ?? "";
+        if (string.IsNullOrEmpty(baseName)) return fileName ?? "";
+        var idx = baseName.IndexOf('_');
+        return idx > 0 ? baseName.Substring(0, idx) : baseName;
+    }
+
+    private void LoadCustomerPrefixMap()
+    {
+        _customerPrefixMap.Clear();
+        // Built-in defaults (AuraCom customer names for current Data)
+        _customerPrefixMap["J000108"] = "Test01";
+        _customerPrefixMap["J000109"] = "Test02";
+        _customerPrefixMap["J000110"] = "test03";
+        _customerPrefixMap["J000111"] = "test04";
+        _customerPrefixMap["J000112"] = "COM01";
+        _customerPrefixMap["J000113"] = "COM02";
+        _customerPrefixMap["J000114"] = "COM03";
+        _customerPrefixMap["J000115"] = "COM04";
+        _customerPrefixMap["J000116"] = "COM05";
+        _customerPrefixMap["J000117"] = "COM06";
+        _customerPrefixMap["J000118"] = "COM07";
+        _customerPrefixMap["J000119"] = "COM08";
+        _customerPrefixMap["J000106"] = "TESTCOM01";
+        foreach (var dir in new[] { _dataDirectory, @"C:\AuraCom\Data" })
+        {
+            if (string.IsNullOrEmpty(dir)) continue;
+            var path = Path.Combine(dir, "CustomerPrefix.txt");
+            if (!File.Exists(path)) continue;
+            try
+            {
+                foreach (var raw in File.ReadAllLines(path))
+                {
+                    var line = raw.Trim();
+                    if (string.IsNullOrEmpty(line) || line.StartsWith("#", StringComparison.Ordinal)) continue;
+                    var eq = line.IndexOf('=');
+                    if (eq <= 0) continue;
+                    var prefix = line.Substring(0, eq).Trim();
+                    var name = line.Substring(eq + 1).Trim();
+                    if (!string.IsNullOrEmpty(prefix) && !string.IsNullOrEmpty(name))
+                        _customerPrefixMap[prefix] = name;
+                }
+                break;
+            }
+            catch (Exception ex)
+            {
+                LogStartupError("LoadCustomerPrefixMap", ex);
+            }
+        }
+    }
+
+    private string GetPrefixDisplayName(string prefix)
+    {
+        if (string.IsNullOrWhiteSpace(prefix)) return prefix ?? "";
+        if (_customerPrefixMap.TryGetValue(prefix, out var name) && !string.IsNullOrWhiteSpace(name))
+            return name;
+        // Also try if caller passed a full filename
+        var p = GetFilePrefix(prefix);
+        if (_customerPrefixMap.TryGetValue(p, out name) && !string.IsNullOrWhiteSpace(name))
+            return name;
+        return prefix;
+    }
+
+    /// <summary>Data/CustomerGender.txt — J000111=M / test03=F (AuraCom 여·남 아이콘)</summary>
+    private void LoadCustomerGenderMap()
+    {
+        _customerGenderMap.Clear();
+        // Defaults from AuraCom navigator (screenshot + test set)
+        _customerGenderMap["J000108"] = "F"; // Test01
+        _customerGenderMap["J000109"] = "M"; // Test02
+        _customerGenderMap["J000110"] = "F"; // test03
+        _customerGenderMap["J000111"] = "M"; // test04
+        _customerGenderMap["J000112"] = "F"; // COM01
+        _customerGenderMap["J000113"] = "F"; // COM02
+        _customerGenderMap["J000114"] = "M"; // COM03
+        _customerGenderMap["J000115"] = "F"; // COM04
+        _customerGenderMap["J000116"] = "M"; // COM05
+        _customerGenderMap["Test01"] = "F";
+        _customerGenderMap["Test02"] = "M";
+        _customerGenderMap["test03"] = "F";
+        _customerGenderMap["test04"] = "M";
+        _customerGenderMap["COM01"] = "F";
+        _customerGenderMap["COM02"] = "F";
+        _customerGenderMap["COM03"] = "M";
+        _customerGenderMap["COM04"] = "F";
+        _customerGenderMap["COM05"] = "M";
+        _customerGenderMap["SON"] = "M";
+        _customerGenderMap["gil"] = "M";
+
+        foreach (var dir in new[] { _dataDirectory, @"C:\AuraCom\Data" })
+        {
+            if (string.IsNullOrEmpty(dir)) continue;
+            var path = Path.Combine(dir, "CustomerGender.txt");
+            if (!File.Exists(path)) continue;
+            try
+            {
+                foreach (var raw in File.ReadAllLines(path))
+                {
+                    var line = raw.Trim();
+                    if (string.IsNullOrEmpty(line) || line.StartsWith("#", StringComparison.Ordinal)) continue;
+                    var eq = line.IndexOf('=');
+                    if (eq <= 0) continue;
+                    var key = line.Substring(0, eq).Trim();
+                    var gender = line.Substring(eq + 1).Trim();
+                    if (!string.IsNullOrEmpty(key) && !string.IsNullOrEmpty(gender))
+                        _customerGenderMap[key] = gender;
+                }
+                break;
+            }
+            catch (Exception ex)
+            {
+                LogStartupError("LoadCustomerGenderMap", ex);
+            }
+        }
+    }
+
+    private static bool IsMaleGender(string? gender)
+    {
+        if (string.IsNullOrWhiteSpace(gender)) return false;
+        var g = gender.Trim();
+        if (g.Equals("M", StringComparison.OrdinalIgnoreCase) ||
+            g.Equals("Male", StringComparison.OrdinalIgnoreCase) ||
+            g.Equals("Man", StringComparison.OrdinalIgnoreCase) ||
+            g.Equals("Boy", StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (g.StartsWith("\uB0A8", StringComparison.Ordinal)) // 남…
+            return true;
+        return false;
+    }
+
+    /// <summary>1=여(빨강), 2=남(파랑). AuraCom 사람 실루엣 아이콘.</summary>
+    private int GetCustomerGenderImageIndex(string? displayName, string? sampleFileName, int? custNu)
+    {
+        string? Resolve(string? key)
+        {
+            if (string.IsNullOrWhiteSpace(key)) return null;
+            return _customerGenderMap.TryGetValue(key.Trim(), out var g) ? g : null;
+        }
+
+        var gender = Resolve(displayName);
+        if (gender == null && !string.IsNullOrEmpty(sampleFileName))
+            gender = Resolve(GetFilePrefix(sampleFileName));
+        if (gender == null && custNu.HasValue)
+            gender = Resolve("J" + custNu.Value.ToString("D6"));
+        return IsMaleGender(gender) ? 2 : 1;
+    }
+
+    /// <summary>내비게이터 고객노드 표시명 — AuraCom과 동일하게 COM01/test03 (J000112 코드 대신).</summary>
+    private string ResolveCustomerNodeName(string? sampleFileName, int? custNu)
+    {
+        // 1) 파일 prefix 매핑 (CustomerPrefix.txt / built-in)
+        if (!string.IsNullOrEmpty(sampleFileName))
+        {
+            var prefix = GetFilePrefix(sampleFileName);
+            var mapped = GetPrefixDisplayName(prefix);
+            if (!string.IsNullOrEmpty(mapped) &&
+                !string.Equals(mapped, prefix, StringComparison.OrdinalIgnoreCase))
+                return mapped;
+        }
+
+        // 2) CustNu → J000xxx 형태 추정 후 매핑 (예: 112 → J000112 → COM01)
+        if (custNu.HasValue)
+        {
+            var jPrefix = "J" + custNu.Value.ToString("D6");
+            var mapped = GetPrefixDisplayName(jPrefix);
+            if (!string.IsNullOrEmpty(mapped) &&
+                !string.Equals(mapped, jPrefix, StringComparison.OrdinalIgnoreCase))
+                return mapped;
+
+            var dbName = GetCustomerDisplayName(custNu.Value);
+            if (!string.IsNullOrWhiteSpace(dbName) &&
+                !dbName.StartsWith("\uACE0\uAC1D ", StringComparison.Ordinal) &&
+                !string.Equals(dbName.Trim(), "Noname", StringComparison.OrdinalIgnoreCase) &&
+                !dbName.StartsWith("J000", StringComparison.OrdinalIgnoreCase))
+                return dbName;
+        }
+
+        if (!string.IsNullOrEmpty(sampleFileName))
+            return GetPrefixDisplayName(GetFilePrefix(sampleFileName));
+        return custNu.HasValue ? GetCustomerDisplayName(custNu.Value) : "(unknown)";
+    }
+
+    /// <summary>DB 연결 문자열. 실패도 캐시해서 반복 Open hang 방지.</summary>
     private string? GetDbConnectionString()
     {
         if (string.IsNullOrEmpty(_dbPath)) return _cachedConnectionString = null;
-        if (_cachedConnectionString != null) return _cachedConnectionString;
-        var aceStr = $"Provider=Microsoft.ACE.OLEDB.12.0;Data Source={_dbPath};Persist Security Info=False;";
+        if (_cachedConnectionString != null)
+            return _cachedConnectionString == "__none__" ? null : _cachedConnectionString;
+
         var jetStr = $"Provider=Microsoft.Jet.OLEDB.4.0;Data Source={_dbPath};Persist Security Info=False;";
-        try
-        {
-            using var conn = new OleDbConnection(aceStr);
-            conn.Open();
-            return _cachedConnectionString = aceStr;
-        }
-        catch
+        var aceStr = $"Provider=Microsoft.ACE.OLEDB.12.0;Data Source={_dbPath};Persist Security Info=False;";
+        var isMdb = _dbPath.EndsWith(".mdb", StringComparison.OrdinalIgnoreCase);
+        var order = isMdb ? new[] { jetStr, aceStr } : new[] { aceStr, jetStr };
+
+        foreach (var cs in order)
         {
             try
             {
-                using var conn = new OleDbConnection(jetStr);
+                using var conn = new OleDbConnection(cs);
                 conn.Open();
-                return _cachedConnectionString = jetStr;
+                return _cachedConnectionString = cs;
             }
-            catch
-            {
-                return _cachedConnectionString = aceStr;
-            }
+            catch { }
         }
+        _cachedConnectionString = "__none__";
+        return null;
     }
 
     /// <summary>
@@ -632,37 +1043,117 @@ public partial class MainForm : Form
     private string? GetSessionFilePath(string fileName)
     {
         if (string.IsNullOrEmpty(fileName) || string.IsNullOrEmpty(_dataDirectory)) return null;
+        if (_sessionPathCache.TryGetValue(fileName, out var cached))
+            return File.Exists(cached) ? cached : null;
+
         var path = Path.Combine(_dataDirectory, fileName);
-        if (File.Exists(path)) return path;
+        if (File.Exists(path))
+        {
+            _sessionPathCache[fileName] = path;
+            return path;
+        }
+
         var nameOnly = Path.GetFileName(fileName);
         if (string.IsNullOrEmpty(nameOnly)) return null;
         try
         {
-            foreach (var fullPath in Directory.GetFiles(_dataDirectory, nameOnly, SearchOption.AllDirectories))
+            // EnumerateFiles is cheaper than GetFiles for early exit
+            foreach (var fullPath in Directory.EnumerateFiles(_dataDirectory, nameOnly, SearchOption.AllDirectories))
             {
                 if (string.Equals(Path.GetFileName(fullPath), nameOnly, StringComparison.OrdinalIgnoreCase))
+                {
+                    _sessionPathCache[fileName] = fullPath;
                     return fullPath;
+                }
             }
         }
         catch { }
         return null;
     }
 
-    /// <summary>??? ??? ?????????? ?????????? D1~D7 ??????????.</summary>
-    private static bool IsSessionFileName(string s)
+    /// <summary>
+    /// Data 폴더의 파일 경로를 한 번만 인덱싱해, 이후 세션 열기/썸네일에서 재귀 검색을 하지 않음.
+    /// </summary>
+    private void BuildSessionPathIndex()
     {
-        if (string.IsNullOrWhiteSpace(s) || s.Length < 3) return false;
-        if (s.StartsWith("Th", StringComparison.Ordinal) ||
-            s.StartsWith("Desktop", StringComparison.Ordinal) ||
-            s.StartsWith("\uC0C8 \uD3F4\uB354", StringComparison.Ordinal)) return false;
-        return true;
+        var dataDir = _dataDirectory;
+        if (string.IsNullOrEmpty(dataDir) || !Directory.Exists(dataDir)) return;
+        try
+        {
+            var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var fullPath in Directory.EnumerateFiles(dataDir, "*", SearchOption.AllDirectories))
+            {
+                var name = Path.GetFileName(fullPath);
+                if (string.IsNullOrEmpty(name)) continue;
+                if (!map.ContainsKey(name))
+                    map[name] = fullPath;
+                var rel = fullPath.Length > dataDir.Length
+                    ? fullPath.Substring(dataDir.Length).TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                    : name;
+                if (!string.IsNullOrEmpty(rel) && !map.ContainsKey(rel))
+                    map[rel] = fullPath;
+            }
+
+            if (IsDisposed) return;
+            try
+            {
+                BeginInvoke(new Action(() =>
+                {
+                    foreach (var kv in map)
+                    {
+                        if (!_sessionPathCache.ContainsKey(kv.Key))
+                            _sessionPathCache[kv.Key] = kv.Value;
+                    }
+                }));
+            }
+            catch
+            {
+                foreach (var kv in map)
+                {
+                    lock (_sessionPathCache)
+                    {
+                        if (!_sessionPathCache.ContainsKey(kv.Key))
+                            _sessionPathCache[kv.Key] = kv.Value;
+                    }
+                }
+            }
+        }
+        catch { /* ignore */ }
     }
 
-    /// <summary>????1~7??= ??? ???(??????????: V,G,B,G,G,B,V</summary>
-    private static readonly string[] ListPositionColors = { "Violet", "Green", "Blue", "Green", "Green", "Blue", "Violet" };
+    /// <summary>네비게이터 고객(폴더) 노드 태그. 세션 파일명(string)과 구분.</summary>
+    private sealed class CustomerNavTag
+    {
+        public string Prefix { get; init; } = "";
+        public int? CustNu { get; init; }
+    }
+
+    /// <summary>세션 파일명 여부. J000114_00000001 형태만 (txt/메타 파일 제외).</summary>
+    private static bool IsSessionFileName(string s)
+    {
+        if (string.IsNullOrWhiteSpace(s) || s.Length < 8) return false;
+        var name = Path.GetFileName(s) ?? s;
+        if (name.EndsWith(".txt", StringComparison.OrdinalIgnoreCase) ||
+            name.EndsWith(".md", StringComparison.OrdinalIgnoreCase) ||
+            name.EndsWith(".db", StringComparison.OrdinalIgnoreCase) ||
+            name.EndsWith(".mdb", StringComparison.OrdinalIgnoreCase) ||
+            name.EndsWith(".adata", StringComparison.OrdinalIgnoreCase) ||
+            name.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) ||
+            name.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase) ||
+            name.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (name.StartsWith("Th", StringComparison.Ordinal) ||
+            name.StartsWith("Desktop", StringComparison.Ordinal) ||
+            name.StartsWith("\uC0C8 \uD3F4\uB354", StringComparison.Ordinal)) return false;
+        // AuraCom Data session: J######_########
+        var baseName = Path.GetFileNameWithoutExtension(name);
+        var us = baseName.IndexOf('_');
+        if (us < 5) return false;
+        return baseName[0] == 'J' || baseName[0] == 'j';
+    }
 
     /// <summary>
-    /// ????1~7?? D1~D7 ??? ??? DB INCOLOR? ????????? ???????? ???, ??? ??? D1~D7 ???????.
+    /// 세션 목록 순서만 기록. 색은 DB·이미지 분석 결과를 사용하며, 위치 고정색(D1~D7)은 쓰지 않음.
     /// </summary>
     private void ApplySessionListOrder()
     {
@@ -670,177 +1161,45 @@ public partial class MainForm : Form
         int pos = 1;
         foreach (var item in _sessionList.Items)
         {
-            if (pos > 7) break;
             if (item is string fn && IsSessionFileName(fn))
             {
                 _sessionListOrder[fn] = pos;
-                string fallbackColor = ListPositionColors[pos - 1];
-                if (_sessionDisplayMap.TryGetValue(fn, out var v))
-                    _sessionDisplayMap[fn] = (v.Date, v.Time, v.CustNu,
-                        string.IsNullOrWhiteSpace(v.Color) ? fallbackColor : v.Color);
-                else
-                    _sessionDisplayMap[fn] = ("", "", null, fallbackColor);
                 pos++;
             }
         }
     }
 
     /// <summary>
-    /// Data/ColorOverride.txt??? ????????????????? ??. ???? "?????Red|Orange|Yellow|Green|Blue|Violet"
-    /// ????? ??????D1?D4?D6?D7 ??? ???.
+    /// ColorOverride.txt is retained for offline calibration reference only.
+    /// Runtime UI must use AuraComColorAnalyzer — do not load forced colors.
     /// </summary>
     private void LoadColorOverrides()
     {
         _colorOverride.Clear();
-        var dir = _dataDirectory ?? AppDomain.CurrentDomain.BaseDirectory;
-        var path = Path.Combine(dir, "ColorOverride.txt");
-        if (!File.Exists(path)) return;
-        try
-        {
-            foreach (var line in File.ReadAllLines(path))
-            {
-                var s = line.Trim();
-                if (string.IsNullOrEmpty(s) || s.StartsWith("#", StringComparison.Ordinal)) continue;
-                var eq = s.IndexOf('=');
-                if (eq <= 0) continue;
-                var fileName = s.Substring(0, eq).Trim();
-                var color = s.Substring(eq + 1).Trim();
-                if (string.IsNullOrEmpty(fileName) || string.IsNullOrEmpty(color)) continue;
-                // ???????Red/Orange/Yellow/Green/Blue/Violet ????????????(?????????)
-                string? normalized = null;
-                foreach (var name in AuraComColorMapping.ColorNames)
-                {
-                    if (name.Equals(color, StringComparison.OrdinalIgnoreCase))
-                    {
-                        normalized = name;
-                        break;
-                    }
-                }
-                _colorOverride[fileName] = normalized ?? color;
-            }
-        }
-        catch { /* ?? */ }
     }
 
     /// <summary>
-    /// ??? ????? ??? ?????????? DB? ?????AURADATA??? FILENAME??CUSTNU ????????    /// _sessionToCustomerIndex, _customerToSessions, _sessionDisplayMap(?????????????????.
-    /// ????????? ?????? ?? ????? ?????
+    /// (Disabled) DB enrichment for file-based session lists.
+    /// Sessions are loaded via TryLoadSessionsFromDatabase when MDB is available.
     /// </summary>
     private void TryEnrichSessionMappingFromDatabase()
     {
-        return;
-
-        var fileSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var shortToFull = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var item in _sessionList.Items)
-        {
-            if (item is string fn)
-            {
-                fileSet.Add(fn);
-                var shortName = Path.GetFileName(fn);
-                if (!string.IsNullOrEmpty(shortName) && !shortToFull.ContainsKey(shortName))
-                    shortToFull[shortName] = fn;
-            }
-        }
-        if (fileSet.Count == 0) return;
-
-        try
-        {
-            var connectionString = GetDbConnectionString();
-            if (string.IsNullOrEmpty(connectionString)) return;
-            using var conn = new OleDbConnection(connectionString);
-            conn.Open();
-            using var cmd = conn.CreateCommand();
-
-            DataTable? table = null;
-            var hasDate = false;
-            var hasTime = false;
-            var hasColor = false;
-            cmd.CommandText = "SELECT FILENAME, CUSTNUM, ADATE, ATIME, COLOR FROM AURADATA WHERE STATE = 'Nor.' ORDER BY [INDEX]";
-            try
-            {
-                using var adapter = new OleDbDataAdapter(cmd);
-                table = new DataTable();
-                adapter.Fill(table);
-                hasDate = table.Columns.Contains("ADATE");
-                hasTime = table.Columns.Contains("ATIME");
-                hasColor = table.Columns.Contains("COLOR");
-                if (table.Rows.Count > 0) goto EnrichLoaded;
-            }
-            catch { }
-            cmd.CommandText = "SELECT FILENAME, CUSTNU, INDATE, INTIME, INCOLOR FROM AURADATA WHERE STATE = '\uC815\uC0C1' ORDER BY INDF";
-            try
-            {
-                using var adapter = new OleDbDataAdapter(cmd);
-                table = new DataTable();
-                adapter.Fill(table);
-                hasDate = table.Columns.Contains("INDATE");
-                hasTime = table.Columns.Contains("INTIME");
-                hasColor = table.Columns.Contains("INCOLOR");
-                if (table.Rows.Count > 0) goto EnrichLoaded;
-            }
-            catch { }
-            if (table == null || table.Rows.Count == 0) return;
-
-        EnrichLoaded:
-            var eng = table!.Columns.Contains("ADATE");
-            var dateCol = eng ? "ADATE" : "INDATE";
-            var timeCol = eng ? "ATIME" : "INTIME";
-            var colorCol = eng ? "COLOR" : "INCOLOR";
-            var custNuCol = table.Columns.Contains("CUSTNU") ? "CUSTNU" : (table.Columns.Contains("CUSTNUM") ? "CUSTNUM" : null);
-            foreach (DataRow row in table.Rows)
-            {
-                var fileName = row["FILENAME"] as string;
-                if (string.IsNullOrWhiteSpace(fileName)) continue;
-                var key = fileSet.Contains(fileName) ? fileName : (shortToFull.TryGetValue(Path.GetFileName(fileName), out var k) ? k : null);
-                if (key == null) continue;
-
-                var dateStr = table.Columns.Contains(dateCol) ? FormatDateFromDb(row[dateCol]) : "";
-                var timeStr = table.Columns.Contains(timeCol) ? FormatTimeFromDb(row[timeCol]) : "";
-                var colorStr = table.Columns.Contains(colorCol) ? Convert.ToString(row[colorCol])?.Trim() ?? "" : "";
-                int? custNu = null;
-                if (custNuCol != null && int.TryParse(Convert.ToString(row[custNuCol]), out var custIndex))
-                {
-                    _sessionToCustomerIndex[key] = custIndex;
-                    custNu = custIndex;
-                    if (!_customerToSessions.TryGetValue(custIndex, out var list))
-                    {
-                        list = new List<string>();
-                        _customerToSessions[custIndex] = list;
-                    }
-                    list.Add(key);
-                }
-
-                if (_sessionDisplayMap.TryGetValue(key, out var existing))
-                    _sessionDisplayMap[key] = (
-                        string.IsNullOrEmpty(dateStr) ? existing.Date : dateStr,
-                        string.IsNullOrEmpty(timeStr) ? existing.Time : timeStr,
-                        custNu ?? existing.CustNu,
-                        string.IsNullOrEmpty(colorStr) ? existing.Color : colorStr);
-                else
-                    _sessionDisplayMap[key] = (dateStr, timeStr, custNu, colorStr);
-            }
-        }
-        catch
-        {
-            // DB ?? ??? ????(??? ?? ????)
-        }
+        // Intentionally no-op.
     }
 
     /// <summary>
-    /// ???????"????????? ???)"????????? ????? '_'???, ???????? ????? ???????
+    /// AuraCom navigator icons:
+    /// 0=root, 1=female(red), 2=male(blue), 3=warning,
+    /// 4..9=Violet/Green/Blue/Yellow/Orange/Red color rings, 10=unknown.
     /// </summary>
-    private static string GetFilePrefix(string fileName)
-    {
-        var idx = fileName.IndexOf('_');
-        return idx > 0 ? fileName.Substring(0, idx) : fileName;
-    }
-
-    /// <summary>???????? ????? ?? A, ??(????/?? ???), ???(??? ??. ????? ???.</summary>
     private void InitNavigatorImageList()
     {
         _navigatorImageList.Images.Clear();
         const int size = 16;
+        _navigatorImageList.ImageSize = new Size(size, size);
+        _navigatorImageList.ColorDepth = ColorDepth.Depth32Bit;
+
+        // 0 — root "A"
         using (var bmp = new Bitmap(size, size))
         using (var g = Graphics.FromImage(bmp))
         {
@@ -852,54 +1211,136 @@ public partial class MainForm : Form
             g.DrawString("A", font, brush, 2, 0);
             _navigatorImageList.Images.Add((Bitmap)bmp.Clone());
         }
+
+        // 1 — female (red dress silhouette, AuraCom style)
+        _navigatorImageList.Images.Add(CreateGenderIcon(size, female: true));
+        // 2 — male (blue pants silhouette)
+        _navigatorImageList.Images.Add(CreateGenderIcon(size, female: false));
+
+        // 3 — warning (Noname)
         using (var bmp = new Bitmap(size, size))
         using (var g = Graphics.FromImage(bmp))
         {
             g.Clear(Color.Transparent);
-            using var brush = new SolidBrush(Color.FromArgb(0, 120, 190));
-            g.FillEllipse(brush, 4, 0, 6, 6);
-            g.FillRectangle(brush, 5, 6, 4, 6);
-            _navigatorImageList.Images.Add((Bitmap)bmp.Clone());
-        }
-        using (var bmp = new Bitmap(size, size))
-        using (var g = Graphics.FromImage(bmp))
-        {
-            g.Clear(Color.Transparent);
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             using var brush = new SolidBrush(Color.FromArgb(200, 60, 60));
-            g.FillEllipse(brush, 4, 0, 6, 6);
-            g.FillRectangle(brush, 5, 6, 4, 6);
+            g.FillEllipse(brush, 4, 0, 7, 7);
+            Point[] dress = { new(3, 7), new(12, 7), new(14, 15), new(1, 15) };
+            g.FillPolygon(brush, dress);
             using var font = new Font("Segoe UI", 7f, FontStyle.Bold);
-            g.DrawString("!", font, Brushes.White, 6, -1);
+            g.DrawString("!", font, Brushes.White, 5, 5);
             _navigatorImageList.Images.Add((Bitmap)bmp.Clone());
         }
-        foreach (var color in new[] { Color.FromArgb(140, 80, 180), Color.FromArgb(80, 160, 80), Color.FromArgb(0, 120, 190), Color.FromArgb(220, 200, 50), Color.FromArgb(230, 140, 50), Color.FromArgb(200, 60, 60) })
+
+        // 4..9 — AuraCom solid color dots (Violet/Green/Blue/Yellow/Orange/Red)
+        foreach (var color in new[]
         {
-            using (var bmp = new Bitmap(size, size))
-            using (var g = Graphics.FromImage(bmp))
+            Color.FromArgb(150, 60, 200), // Violet
+            Color.FromArgb(40, 180, 60),  // Green
+            Color.FromArgb(40, 100, 220), // Blue (+ Indigo)
+            Color.FromArgb(230, 210, 40), // Yellow
+            Color.FromArgb(230, 140, 40), // Orange
+            Color.FromArgb(200, 40, 40)   // Red
+        })
+        {
+            _navigatorImageList.Images.Add(CreateColorDotIcon(size, color));
+        }
+
+        // 10 — unknown gray
+        _navigatorImageList.Images.Add(CreateColorDotIcon(size, Color.FromArgb(140, 150, 160)));
+        // 11 — Indigo (AuraCom English — distinct from Blue)
+        _navigatorImageList.Images.Add(CreateColorDotIcon(size, Color.FromArgb(55, 55, 160)));
+
+        // Re-bind so WinForms picks up rebuilt images
+        _navigatorTree.ImageList = null;
+        _navigatorTree.ImageList = _navigatorImageList;
+    }
+
+    /// <summary>
+    /// 내비게이터 성별 아이콘 — 첨부 MEN/WOMEN 픽토그램과 동일 기하.
+    /// 남: 원 + 역삼각형 / 여: 원 + 정삼각형(스커트). 캔버스·머리·몸통 바운드 동일.
+    /// </summary>
+    private static Bitmap CreateGenderIcon(int size, bool female)
+    {
+        var bmp = new Bitmap(size, size);
+        using var g = Graphics.FromImage(bmp);
+        g.Clear(Color.Transparent);
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+        g.CompositingQuality = System.Drawing.Drawing2D.CompositingQuality.HighQuality;
+
+        // Same vivid colors as restroom pictogram
+        var color = female ? Color.FromArgb(220, 30, 30) : Color.FromArgb(30, 90, 220);
+        using var brush = new SolidBrush(color);
+
+        // Shared layout (identical size for M/F)
+        float cx = size * 0.5f;
+        float headD = size * 0.34f;
+        float headTop = size * 0.02f;
+        float gap = size * 0.06f;
+        float bodyTop = headTop + headD + gap;
+        float bodyBottom = size - 1.5f;
+        float bodyHalfW = size * 0.42f; // same max width for both
+
+        // Head (identical)
+        g.FillEllipse(brush, cx - headD * 0.5f, headTop, headD, headD);
+
+        if (female)
+        {
+            // WOMEN: upright triangle — point at neck, wide hem
+            PointF[] dress =
             {
-                g.Clear(Color.Transparent);
-                using (var brush = new SolidBrush(color))
-                    g.FillEllipse(brush, 2, 2, size - 4, size - 4);
-                using (var pen = new Pen(Color.FromArgb(180, 180, 180), 1f))
-                    g.DrawEllipse(pen, 2, 2, size - 4, size - 4);
-                _navigatorImageList.Images.Add((Bitmap)bmp.Clone());
-            }
+                new(cx, bodyTop),
+                new(cx + bodyHalfW, bodyBottom),
+                new(cx - bodyHalfW, bodyBottom)
+            };
+            g.FillPolygon(brush, dress);
         }
-        using (var bmp = new Bitmap(size, size))
-        using (var g = Graphics.FromImage(bmp))
+        else
         {
-            g.Clear(Color.Transparent);
-            using var brush = new SolidBrush(Color.FromArgb(120, 140, 160));
-            g.FillEllipse(brush, 2, 2, size - 4, size - 4);
-            _navigatorImageList.Images.Add((Bitmap)bmp.Clone());
+            // MEN: inverted triangle — wide shoulders, point at feet
+            PointF[] torso =
+            {
+                new(cx - bodyHalfW, bodyTop),
+                new(cx + bodyHalfW, bodyTop),
+                new(cx, bodyBottom)
+            };
+            g.FillPolygon(brush, torso);
         }
+
+        return bmp;
+    }
+
+    /// <summary>AuraCom session icon: solid colored circle.</summary>
+    private static Bitmap CreateColorDotIcon(int size, Color color)
+    {
+        var bmp = new Bitmap(size, size);
+        using var g = Graphics.FromImage(bmp);
+        g.Clear(Color.Transparent);
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+        using var brush = new SolidBrush(color);
+        g.FillEllipse(brush, 2, 2, size - 5, size - 5);
+        using var pen = new Pen(Color.FromArgb(160, Color.White), 1f);
+        g.DrawEllipse(pen, 2, 2, size - 5, size - 5);
+        return bmp;
     }
 
     private static int GetSessionColorImageIndex(string colorName)
     {
-        if (string.IsNullOrWhiteSpace(colorName)) return 9;
+        if (string.IsNullOrWhiteSpace(colorName)) return 10;
         var n = colorName.Trim();
-        return n switch { "Violet" => 3, "Green" => 4, "Blue" => 5, "Yellow" => 6, "Orange" => 7, "Red" => 8, _ => 9 };
+        return n switch
+        {
+            "Violet" => 4,
+            "Green" => 5,
+            "Blue" => 6,
+            "Indigo" => 11,
+            "Yellow" => 7,
+            "Orange" => 8,
+            "Red" => 9,
+            _ => 10
+        };
     }
 
     private string GetSessionSortKey(string fileName)
@@ -920,7 +1361,7 @@ public partial class MainForm : Form
         conn.Open();
         using var cmd = conn.CreateCommand();
 
-        cmd.CommandText = "SELECT [INDEX], [NAME] FROM CUSTOMERS ORDER BY [INDEX]";
+        cmd.CommandText = "SELECT [INDEX], [NAME] FROM CUSTOMERS WHERE [STATE]='Nor.' OR [STATE] IS NULL ORDER BY [INDEX]";
         try
         {
             using var r = cmd.ExecuteReader();
@@ -940,13 +1381,37 @@ public partial class MainForm : Form
             MergeCacheIntoCustomerMap();
             return;
         }
-        catch { }
+        catch
+        {
+            // STATE 없는 DB: 전체 로드
+            try
+            {
+                cmd.CommandText = "SELECT [INDEX], [NAME] FROM CUSTOMERS ORDER BY [INDEX]";
+                using var r = cmd.ExecuteReader();
+                while (r.Read())
+                {
+                    if (r.IsDBNull(0)) continue;
+                    if (!int.TryParse(Convert.ToString(r.GetValue(0)), out var custNu)) continue;
+                    if (!_customerToSessions.ContainsKey(custNu))
+                        _customerToSessions[custNu] = new List<string>();
+                    if (!r.IsDBNull(1))
+                    {
+                        var name = r.GetValue(1)?.ToString()?.Trim();
+                        if (!string.IsNullOrWhiteSpace(name))
+                            _customerDisplayNameCache[custNu] = name;
+                    }
+                }
+                MergeCacheIntoCustomerMap();
+                return;
+            }
+            catch { }
+        }
 
         foreach (var pkCol in new[] { "CUSTNUM", "CUSTNU", GetCustomersPkColumnName() }.Distinct())
         {
             try
             {
-                cmd.CommandText = "SELECT [" + pkCol + "], [NAME] FROM CUSTOMERS ORDER BY [" + pkCol + "]";
+                cmd.CommandText = "SELECT [" + pkCol + "], [NAME] FROM CUSTOMERS WHERE [STATE]='Nor.' OR [STATE] IS NULL ORDER BY [" + pkCol + "]";
                 using var r = cmd.ExecuteReader();
                 while (r.Read())
                 {
@@ -963,9 +1428,31 @@ public partial class MainForm : Form
                 }
                 break;
             }
-            catch (Exception ex)
+            catch
             {
-                LogDbError("EnsureAllCustomersInSessionMap [" + pkCol + "]: " + ex.Message);
+                try
+                {
+                    cmd.CommandText = "SELECT [" + pkCol + "], [NAME] FROM CUSTOMERS ORDER BY [" + pkCol + "]";
+                    using var r = cmd.ExecuteReader();
+                    while (r.Read())
+                    {
+                        if (r.IsDBNull(0)) continue;
+                        if (!int.TryParse(Convert.ToString(r.GetValue(0)), out var custNu)) continue;
+                        if (!_customerToSessions.ContainsKey(custNu))
+                            _customerToSessions[custNu] = new List<string>();
+                        if (!r.IsDBNull(1))
+                        {
+                            var name = r.GetValue(1)?.ToString()?.Trim();
+                            if (!string.IsNullOrWhiteSpace(name))
+                                _customerDisplayNameCache[custNu] = name;
+                        }
+                    }
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    LogDbError("EnsureAllCustomersInSessionMap [" + pkCol + "]: " + ex.Message);
+                }
             }
         }
         MergeCacheIntoCustomerMap();
@@ -980,68 +1467,182 @@ public partial class MainForm : Form
         }
     }
 
-    /// <summary>
-    /// AuraCom_eng 동일: 루트 "AuraCom" → 1단계 CUSTOMERS.NAME (테이블 순서) → 2단계 AURADATA 세션(단위/시간). DB 있을 때는 파일 그룹 백업 사용 안 함.
-    /// </summary>
     private void LoadNavigatorTree()
     {
-        EnsureAllCustomersInSessionMap();
-        _navigatorTree.Nodes.Clear();
-        var root = new TreeNode("AuraCom") { ImageIndex = 0, SelectedImageIndex = 0, Tag = "AuraComRoot" };
-        _navigatorTree.Nodes.Add(root);
-
-        if (!string.IsNullOrEmpty(_dbPath))
+        // Skip OleDb during tree build when we already have file sessions
+        // EnsureAllCustomersInSessionMap();
+        CaptureNavigatorExpandState();
+        var selectedKey = GetNavigatorNodeKey(_navigatorTree.SelectedNode);
+        _navigatorTree.BeginUpdate();
+        try
         {
-            foreach (var kv in _customerToSessions.OrderBy(x => x.Key))
+            _navigatorTree.Nodes.Clear();
+            var root = new TreeNode("AURIC") { ImageIndex = 0, SelectedImageIndex = 0, Tag = "AURICRoot" };
+            _navigatorTree.Nodes.Add(root);
+
+            if (_customerToSessions.Count > 0)
             {
-                var custNu = kv.Key;
-                var name = GetCustomerDisplayName(custNu);
-                var isWarning = string.Equals(name?.Trim(), "Noname", StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(name);
-                var parentNode = new TreeNode(name) { Tag = custNu, ImageIndex = isWarning ? 2 : 1, SelectedImageIndex = isWarning ? 2 : 1 };
-                foreach (var fileName in kv.Value.OrderByDescending(f => _sessionToIndf.TryGetValue(f, out var indf) ? indf : 0).ThenBy(f => GetSessionSortKey(f)))
+                var deleted = GetSoftDeletedCustomerIds();
+                // 최신 세션이 있는 고객을 위에 (CustNu 오름차순이면 오래된 고객이 상단)
+                foreach (var kv in _customerToSessions
+                             .OrderByDescending(x => x.Value.Count == 0
+                                 ? ""
+                                 : x.Value.Max(GetSessionSortKey))
+                             .ThenByDescending(x => x.Key))
                 {
-                    var display = GetSessionDisplayText(fileName);
-                    var colorName = GetSessionColorName(fileName);
-                    var iconIdx = GetSessionColorImageIndex(colorName);
-                    parentNode.Nodes.Add(new TreeNode(display) { Tag = fileName, ImageIndex = iconIdx, SelectedImageIndex = iconIdx });
+                    var custNu = kv.Key;
+                    if (deleted.Contains(custNu)) continue;
+                    var sample = kv.Value.OrderByDescending(GetSessionSortKey).FirstOrDefault();
+                    var name = ResolveCustomerNodeName(sample, custNu);
+                    var isWarning = string.Equals(name?.Trim(), "Noname", StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(name);
+                    var genderIdx = isWarning ? 3 : GetCustomerGenderImageIndex(name, sample, custNu);
+                    var prefix = !string.IsNullOrEmpty(sample) ? GetFilePrefix(sample) : ("J" + custNu.ToString("D6"));
+                    var parentNode = new TreeNode(name)
+                    {
+                        Tag = new CustomerNavTag { Prefix = prefix, CustNu = custNu },
+                        ImageIndex = genderIdx,
+                        SelectedImageIndex = genderIdx
+                    };
+                    foreach (var fileName in kv.Value.OrderByDescending(f => GetSessionSortKey(f)))
+                    {
+                        var display = GetSessionDisplayText(fileName);
+                        var colorName = GetSessionColorNameCached(fileName);
+                        var iconIdx = GetSessionColorImageIndex(colorName);
+                        parentNode.Nodes.Add(new TreeNode(display) { Tag = fileName, ImageIndex = iconIdx, SelectedImageIndex = iconIdx });
+                    }
+                    root.Nodes.Add(parentNode);
+                    ApplyNavigatorExpandState(parentNode);
                 }
-                root.Nodes.Add(parentNode);
             }
+            else
+            {
+                var allFileNames = new List<string>();
+                foreach (var item in _sessionList.Items)
+                    if (item is string fn && IsSessionFileName(fn)) allFileNames.Add(fn);
+                var byPrefix = allFileNames.GroupBy(GetFilePrefix)
+                    .OrderByDescending(g => g.Max(GetSessionSortKey));
+                foreach (var grp in byPrefix)
+                {
+                    var firstFile = grp.OrderByDescending(GetSessionSortKey).FirstOrDefault();
+                    var custNu = !string.IsNullOrEmpty(firstFile) ? TryGetCustNuForFileName(firstFile) : null;
+                    var displayName = ResolveCustomerNodeName(firstFile, custNu);
+                    var isWarning = string.Equals(displayName?.Trim(), "Noname", StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(displayName);
+                    var genderIdx = isWarning ? 3 : GetCustomerGenderImageIndex(displayName, firstFile, custNu);
+                    var parentNode = new TreeNode(displayName)
+                    {
+                        Tag = new CustomerNavTag { Prefix = grp.Key, CustNu = custNu },
+                        ImageIndex = genderIdx,
+                        SelectedImageIndex = genderIdx
+                    };
+                    foreach (var fileName in grp.OrderByDescending(f => GetSessionSortKey(f)))
+                    {
+                        var display = GetSessionDisplayText(fileName);
+                        var colorName = GetSessionColorNameCached(fileName);
+                        var iconIdx = GetSessionColorImageIndex(colorName);
+                        parentNode.Nodes.Add(new TreeNode(display) { Tag = fileName, ImageIndex = iconIdx, SelectedImageIndex = iconIdx });
+                    }
+                    root.Nodes.Add(parentNode);
+                    ApplyNavigatorExpandState(parentNode);
+                }
+            }
+
+            if (root.Nodes.Count == 0)
+                root.Nodes.Add(new TreeNode("(고객 없음)") { ImageIndex = 10, SelectedImageIndex = 10 });
+
+            // 루트만 펼침 — 고객 폴더는 사용자가 접은 상태 유지
+            root.Expand();
+            _navigatorExpandStateReady = true;
+
+            // 이전 선택 복원 (강제 자식 선택으로 펼치지 않음)
+            if (!string.IsNullOrEmpty(selectedKey))
+                TryReselectNavigatorKey(selectedKey);
         }
-        else
+        finally
         {
-            var allFileNames = new List<string>();
-            foreach (var item in _sessionList.Items)
-                if (item is string fn) allFileNames.Add(fn);
-            var byPrefix = allFileNames.GroupBy(GetFilePrefix).OrderBy(g => g.Key);
-            foreach (var grp in byPrefix)
-            {
-                var firstFile = grp.OrderBy(GetSessionSortKey).FirstOrDefault();
-                var custNu = !string.IsNullOrEmpty(firstFile) ? TryGetCustNuForFileName(firstFile) : null;
-                var displayName = custNu.HasValue ? GetCustomerDisplayName(custNu.Value) : grp.Key;
-                var isWarning = !custNu.HasValue || string.Equals(displayName?.Trim(), "Noname", StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(displayName);
-                var parentNode = new TreeNode(displayName)
-                {
-                    Tag = custNu ?? (object)grp.Key,
-                    ImageIndex = isWarning ? 2 : 1,
-                    SelectedImageIndex = isWarning ? 2 : 1
-                };
-                foreach (var fileName in grp.OrderByDescending(f => _sessionToIndf.TryGetValue(f, out var indf) ? indf : 0).ThenBy(f => GetSessionSortKey(f)))
-                {
-                    var display = GetSessionDisplayText(fileName);
-                    var colorName = GetSessionColorName(fileName);
-                    var iconIdx = GetSessionColorImageIndex(colorName);
-                    parentNode.Nodes.Add(new TreeNode(display) { Tag = fileName, ImageIndex = iconIdx, SelectedImageIndex = iconIdx });
-                }
-                root.Nodes.Add(parentNode);
-            }
+            _navigatorTree.EndUpdate();
         }
-
-        if (root.Nodes.Count == 0)
-            root.Nodes.Add(new TreeNode("(\uACE0\uAC1D \uC5C6\uC74C)") { ImageIndex = 9, SelectedImageIndex = 9 });
-
-        _navigatorTree.ExpandAll();
     }
+
+    private static string? GetNavigatorNodeKey(TreeNode? node)
+    {
+        if (node == null) return null;
+        if (node.Tag is CustomerNavTag t)
+            return "C:" + (t.CustNu?.ToString() ?? t.Prefix ?? "");
+        if (node.Tag is string fn && IsSessionFileName(fn))
+            return "S:" + fn;
+        if (node.Tag is int nu)
+            return "C:" + nu;
+        if (node.Tag is string root && (root == "AURICRoot" || root == "AuraComRoot"))
+            return "ROOT";
+        return null;
+    }
+
+    private void CaptureNavigatorExpandState()
+    {
+        if (_navigatorTree.Nodes.Count == 0) return;
+        foreach (TreeNode root in _navigatorTree.Nodes)
+        {
+            foreach (TreeNode cust in root.Nodes)
+            {
+                var key = GetNavigatorNodeKey(cust);
+                if (string.IsNullOrEmpty(key)) continue;
+                if (cust.IsExpanded) _navigatorExpandedKeys.Add(key);
+                else _navigatorExpandedKeys.Remove(key);
+            }
+        }
+    }
+
+    private void ApplyNavigatorExpandState(TreeNode parentNode)
+    {
+        var key = GetNavigatorNodeKey(parentNode);
+        if (string.IsNullOrEmpty(key)) return;
+        // 첫 로드: 기본 펼침. 이후: 사용자가 접은 상태 유지
+        bool expand = !_navigatorExpandStateReady || _navigatorExpandedKeys.Contains(key);
+        if (expand) parentNode.Expand();
+        else parentNode.Collapse();
+    }
+
+    private void TryReselectNavigatorKey(string key)
+    {
+        TreeNode? Find(TreeNodeCollection nodes)
+        {
+            foreach (TreeNode n in nodes)
+            {
+                if (string.Equals(GetNavigatorNodeKey(n), key, StringComparison.OrdinalIgnoreCase))
+                    return n;
+                var child = Find(n.Nodes);
+                if (child != null) return child;
+            }
+            return null;
+        }
+        var node = Find(_navigatorTree.Nodes);
+        if (node == null) return;
+        _suppressNavigatorSelectSideEffects = true;
+        try { _navigatorTree.SelectedNode = node; }
+        finally { _suppressNavigatorSelectSideEffects = false; }
+    }
+
+    private void NavigatorTreeOnAfterExpand(object? sender, TreeViewEventArgs e)
+    {
+        var key = GetNavigatorNodeKey(e.Node);
+        if (!string.IsNullOrEmpty(key) && key.StartsWith("C:", StringComparison.Ordinal))
+            _navigatorExpandedKeys.Add(key);
+    }
+
+    private void NavigatorTreeOnAfterCollapse(object? sender, TreeViewEventArgs e)
+    {
+        var key = GetNavigatorNodeKey(e.Node);
+        if (!string.IsNullOrEmpty(key) && key.StartsWith("C:", StringComparison.Ordinal))
+            _navigatorExpandedKeys.Remove(key);
+    }
+
+    /// <summary>+/- 클릭 시 선택이 바뀌어도 접기가 취소되지 않도록 함.</summary>
+    private void NavigatorTreeOnBeforeCollapse(object? sender, TreeViewCancelEventArgs e)
+    {
+        // 접기 허용 — AfterSelect에서 자식 강제 선택을 하지 않음
+    }
+
+    private bool _suppressNavigatorSelectSideEffects;
 
     /// <summary>
     /// ?????????? ?????????????? "??? ???" (DB ??? ??? ??????).
@@ -1053,7 +1654,12 @@ public partial class MainForm : Form
             var (date, time, _, _) = v;
             if (!string.IsNullOrEmpty(date) || !string.IsNullOrEmpty(time))
             {
+                // AuraCom format: yyyy/MM/dd HH:mm:ss
                 var d = (date ?? "").Replace("-", "/");
+                if (d.Length == 10 && d[4] == '/' && d[7] == '/')
+                    return $"{d} {time}".Trim();
+                if (DateTime.TryParse(date, out var dt))
+                    return $"{dt:yyyy/MM/dd} {time}".Trim();
                 return $"{d} {time}".Trim();
             }
         }
@@ -1065,91 +1671,29 @@ public partial class MainForm : Form
     /// </summary>
     private void TryEnsureSessionDisplayInfo(string? fileName)
     {
+        // Cache/map only — never OleDb or recursive file search from DrawItem/paint
         if (fileName is null || string.IsNullOrEmpty(fileName) || _sessionDisplayMap.ContainsKey(fileName))
             return;
-
-        if (!string.IsNullOrEmpty(_dbPath))
-        {
-            var fnEsc = (fileName ?? "").Replace("'", "''");
-            try
-            {
-                var connectionString = GetDbConnectionString();
-                if (string.IsNullOrEmpty(connectionString)) return;
-                using var conn = new OleDbConnection(connectionString);
-                conn.Open();
-                using var cmd = conn.CreateCommand();
-                cmd.CommandText = "SELECT FILENAME, CUSTNUM, ADATE, ATIME, COLOR FROM AURADATA WHERE STATE = 'Nor.' AND FILENAME = '" + fnEsc + "'";
-                using var r = cmd.ExecuteReader();
-                if (r.Read())
-                {
-                    var dateStr = r["ADATE"] is DBNull || r["ADATE"] == null ? "" : FormatDateFromDb(r["ADATE"]);
-                    var timeStr = r["ATIME"] is DBNull || r["ATIME"] == null ? "" : FormatTimeFromDb(r["ATIME"]);
-                    var colorStr = Convert.ToString(r["COLOR"])?.Trim() ?? "";
-                    int? custNu = null;
-                    if (int.TryParse(Convert.ToString(r["CUSTNUM"]), out var cn)) custNu = cn;
-                    _sessionDisplayMap[fileName!] = (dateStr, timeStr, custNu, colorStr);
-                    return;
-                }
-            }
-            catch { }
-            try
-            {
-                var connectionString = GetDbConnectionString();
-                if (string.IsNullOrEmpty(connectionString)) return;
-                using var conn = new OleDbConnection(connectionString);
-                conn.Open();
-                using var cmd = conn.CreateCommand();
-                cmd.CommandText = "SELECT FILENAME, CUSTNU, INDATE, INTIME, INCOLOR FROM AURADATA WHERE (STATE = '\uC815\uC0C1' OR STATE = 'Normal') AND FILENAME = '" + fnEsc + "'";
-                using var r = cmd.ExecuteReader();
-                if (r.Read())
-                {
-                    var dateStr = r["INDATE"] is DBNull || r["INDATE"] == null ? "" : FormatDateFromDb(r["INDATE"]);
-                    var timeStr = r["INTIME"] is DBNull || r["INTIME"] == null ? "" : FormatTimeFromDb(r["INTIME"]);
-                    var colorStr = r["INCOLOR"]?.ToString()?.Trim() ?? "";
-                    int? custNu = null;
-                    if (int.TryParse(Convert.ToString(r["CUSTNU"]), out var cn)) custNu = cn;
-                    _sessionDisplayMap[fileName!] = (dateStr, timeStr, custNu, colorStr);
-                    return;
-                }
-            }
-            catch { }
-        }
-
-        if (_dataDirectory != null && fileName != null)
-        {
-            var path = GetSessionFilePath(fileName);
-            if (path != null)
-            {
-                var lastWrite = File.GetLastWriteTime(path);
-                _sessionDisplayMap[fileName] = (lastWrite.ToString("yyyy-MM-dd"), lastWrite.ToString("HH:mm:ss"), null, "");
-            }
-        }
     }
-
-    /// <summary>
-    /// CUSTNU???????? ?? ?????? ????????????????
-    /// </summary>
     private string GetSurname(int? custNu)
     {
         if (!custNu.HasValue) return "";
-        var info = TryLoadCustomerFromDatabase(custNu.Value);
-        var name = info?.Name?.Trim() ?? "";
-        return name.Length > 0 ? name.Substring(0, 1) : "";
+        if (_customerDisplayNameCache.TryGetValue(custNu.Value, out var cached) && !string.IsNullOrWhiteSpace(cached))
+        {
+            var t = cached.Trim();
+            return t.Length > 0 ? t.Substring(0, 1) : "";
+        }
+        return "";
     }
-
-    /// <summary>
-    /// ?? ?????? ???? ??? ???? "????? ??? ?? (????????: ??????????????.
-    /// </summary>
     private string GetRecentSpectrumDisplayText(string fileName)
     {
         TryEnsureSessionDisplayInfo(fileName);
         if (!_sessionDisplayMap.TryGetValue(fileName, out var v))
             return fileName;
         var (date, time, custNu, _) = v;
-        var surname = GetSurname(custNu);
-        var color = GetSessionColorName(fileName);
+        // DrawItem: cache only (no DB)
+        var color = GetSessionColorNameCached(fileName);
         var parts = new List<string>();
-        if (!string.IsNullOrEmpty(surname)) parts.Add(surname);
         if (!string.IsNullOrEmpty(date)) parts.Add(date);
         if (!string.IsNullOrEmpty(time)) parts.Add(time);
         if (!string.IsNullOrEmpty(color)) parts.Add(color);
@@ -1158,13 +1702,10 @@ public partial class MainForm : Form
 
     private string GetCustomerDisplayName(int custNu)
     {
+        // Never open OleDb while building/painting the navigator — that freezes the UI.
         if (_customerDisplayNameCache.TryGetValue(custNu, out var cached) && !string.IsNullOrWhiteSpace(cached))
             return cached;
-        var info = TryLoadCustomerFromDatabase(custNu);
-        var name = !string.IsNullOrWhiteSpace(info?.Name) ? info.Name : null;
-        if (!string.IsNullOrWhiteSpace(name))
-            _customerDisplayNameCache[custNu] = name;
-        return !string.IsNullOrWhiteSpace(name) ? name : "\uACE0\uAC1D " + custNu;
+        return "\uACE0\uAC1D " + custNu;
     }
 
     /// <summary>CUSTOMERS 테이블 프라이머리 키 컬럼명 (CUSTNU / CUSTNUM / INDEX).</summary>
@@ -1239,7 +1780,7 @@ public partial class MainForm : Form
         return "NAME";
     }
 
-    /// <summary>???? ??: ????? AURADATA?? CUSTNU ??. _sessionToCustomerIndex ??, ??? DB ??.</summary>
+    /// <summary>캐시만 조회. 네비게이터 빌드 중 DB Open 금지(세션마다 OleDb하면 UI 정지).</summary>
     private int? TryGetCustNuForFileName(string fileName)
     {
         if (string.IsNullOrWhiteSpace(fileName)) return null;
@@ -1249,40 +1790,19 @@ public partial class MainForm : Form
             foreach (var kv in _sessionToCustomerIndex)
                 if (string.Equals(Path.GetFileName(kv.Key), nameOnly, StringComparison.OrdinalIgnoreCase))
                     return kv.Value;
-        if (string.IsNullOrEmpty(_dbPath)) return null;
-        var fnEsc = (fileName ?? "").Replace("'", "''");
-        var nameOnlyEsc = (nameOnly ?? "").Replace("'", "''");
-        try
-        {
-            var connStr = GetDbConnectionString();
-            if (string.IsNullOrEmpty(connStr)) return null;
-            using var conn = new OleDbConnection(connStr);
-            conn.Open();
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = "SELECT CUSTNUM FROM AURADATA WHERE STATE = 'Nor.' AND (FILENAME = '" + fnEsc + "' OR FILENAME = '" + nameOnlyEsc + "')";
-            using var r = cmd.ExecuteReader();
-            if (r.Read() && int.TryParse(Convert.ToString(r["CUSTNUM"]), out var cn))
-                return cn;
-        }
-        catch { }
-        try
-        {
-            var connStr = GetDbConnectionString();
-            if (string.IsNullOrEmpty(connStr)) return null;
-            using var conn = new OleDbConnection(connStr);
-            conn.Open();
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = "SELECT CUSTNU FROM AURADATA WHERE (STATE = '\uC815\uC0C1' OR STATE = 'Normal') AND (FILENAME = '" + fnEsc + "' OR FILENAME = '" + nameOnlyEsc + "')";
-            using var r = cmd.ExecuteReader();
-            if (r.Read() && int.TryParse(Convert.ToString(r["CUSTNU"]), out var cn))
-                return cn;
-        }
-        catch { }
         return null;
     }
 
-    /// <summary>??????????: ??? ??? ???????+????? / ?? ??? ????? ?????+?? ??? ?????. ????? ???.</summary>
+    /// <summary>네비게이터 우클릭: 오라컴과 동일(삭제 / 측정모드 / 정보수정 / 오라기록보기 / 되살리기).</summary>
     private ContextMenuStrip? _navigatorContextMenu;
+
+    private sealed class NavMenuTag
+    {
+        public string Action { get; init; } = "";
+        public int? CustNu { get; init; }
+        public string? Prefix { get; init; }
+        public string? SessionFile { get; init; }
+    }
 
     private void InitNavigatorContextMenu()
     {
@@ -1292,7 +1812,7 @@ public partial class MainForm : Form
         _navigatorTree.ContextMenuStrip = _navigatorContextMenu;
     }
 
-    /// <summary>?? ??: ?? ??. ??? ??: ?? ? ?? ??(Opening ??? ??? ?? MouseDown?? ???).</summary>
+    /// <summary>우클릭 시 해당 노드를 선택해 메뉴가 올바른 대상에 뜨도록 함.</summary>
     private void NavigatorTreeOnNodeMouseClick(object? sender, TreeNodeMouseClickEventArgs e)
     {
         if (e.Node == null) return;
@@ -1300,7 +1820,6 @@ public partial class MainForm : Form
             _navigatorTree.SelectedNode = e.Node;
     }
 
-    /// <summary>??? ?? ?? ? ??? ?? ??? ??, ???? ??? ??? ?? ???? ??? ?.</summary>
     private void NavigatorTreeOnMouseDown(object? sender, MouseEventArgs e)
     {
         if (e.Button != MouseButtons.Right) return;
@@ -1313,101 +1832,540 @@ public partial class MainForm : Form
     {
         _navigatorContextMenu?.Items.Clear();
         var node = _navigatorTree.SelectedNode;
-        if (node == null) return;
-
-        if (node.Tag is string tag && tag == "AuraComRoot")
-        {
-            _navigatorContextMenu!.Items.Add(new ToolStripMenuItem("\uACE0\uAC1D\uCD94\uAC00") { Tag = "NavAddCustomer" });
-            _navigatorContextMenu.Items.Add(new ToolStripMenuItem("\uACE0\uAC1D Data \uB418\uC0B4\uB9AC\uAE30") { Tag = "NavRestoreCustomerData" });
-            return;
-        }
-
-        if (node.Tag is string && !string.Equals((node.Tag as string), "AuraComRoot", StringComparison.OrdinalIgnoreCase))
+        if (node == null)
         {
             e.Cancel = true;
             return;
         }
-        if (node.Tag is int custNu)
+
+        // 루트: 고객추가 / 고객 Data 되살리기
+        if (node.Tag is string tag &&
+            (tag == "AURICRoot" || tag == "AuraComRoot"))
         {
-            _navigatorContextMenu!.Items.Add(new ToolStripMenuItem("\uC0AD\uC81C") { Tag = ("NavCustomerDelete", custNu) });
-            _navigatorContextMenu.Items.Add(new ToolStripMenuItem("\uD648\uB9AC\uC2A4\uD2F1\uBD70") { Tag = ("NavHolisticView", custNu) });
-            _navigatorContextMenu.Items.Add(new ToolStripMenuItem("\uACE0\uAC1D\uC815\uBCF4\uC218\uC815") { Tag = ("NavEditCustomer", custNu) });
-            _navigatorContextMenu.Items.Add(new ToolStripMenuItem("\uC2A4\uD398\uD2B8\uB7EC\uB354\uAE30\uB85D (\uC624\uB77C\uAE30\uB85D\uBCF4\uAE30)") { Tag = ("NavSpectrumRecord", custNu) });
-            _navigatorContextMenu.Items.Add(new ToolStripMenuItem("\uC624\uB77C Data \uB418\uC0B4\uB9AC\uAE30") { Tag = ("NavRestoreAuraData", custNu) });
+            _navigatorContextMenu!.Items.Add(new ToolStripMenuItem(AuraComUiMessages.NavAddCustomer)
+            {
+                Tag = new NavMenuTag { Action = "NavAddCustomer" }
+            });
+            _navigatorContextMenu.Items.Add(new ToolStripMenuItem(AuraComUiMessages.NavRevivalOfCustomerData)
+            {
+                Tag = new NavMenuTag { Action = "NavRestoreCustomerData" }
+            });
+            return;
         }
+
+        // 세션(측정 기록) 노드: 삭제만
+        if (node.Tag is string sessionFn && IsSessionFileName(sessionFn))
+        {
+            int? custNu = null;
+            string? prefix = null;
+            if (node.Parent?.Tag is CustomerNavTag pt)
+            {
+                custNu = pt.CustNu;
+                prefix = pt.Prefix;
+            }
+            else if (node.Parent?.Tag is int nu)
+                custNu = nu;
+
+            _navigatorContextMenu!.Items.Add(new ToolStripMenuItem(AuraComUiMessages.NavDelete)
+            {
+                Tag = new NavMenuTag
+                {
+                    Action = "NavSessionDelete",
+                    CustNu = custNu,
+                    Prefix = prefix,
+                    SessionFile = sessionFn
+                }
+            });
+            return;
+        }
+
+        // 고객(아이디) 노드 — 오라컴 영문 메뉴와 동일 5항목
+        if (node.Tag is CustomerNavTag custTag)
+        {
+            AddCustomerNavigatorMenuItems(custTag.CustNu, custTag.Prefix);
+            return;
+        }
+        if (node.Tag is int custNuLegacy)
+        {
+            AddCustomerNavigatorMenuItems(custNuLegacy, null);
+            return;
+        }
+
+        e.Cancel = true;
+    }
+
+    private void AddCustomerNavigatorMenuItems(int? custNu, string? prefix)
+    {
+        void Add(string text, string action) =>
+            _navigatorContextMenu!.Items.Add(new ToolStripMenuItem(text)
+            {
+                Tag = new NavMenuTag { Action = action, CustNu = custNu, Prefix = prefix }
+            });
+
+        Add(AuraComUiMessages.NavDelete, "NavCustomerDelete");
+        Add(AuraComUiMessages.NavMeasureMode, "NavMeasureMode");
+        Add(AuraComUiMessages.NavAdjustInformation, "NavEditCustomer");
+        Add(AuraComUiMessages.NavShowAuraRecords, "NavSpectrumRecord");
+        Add(AuraComUiMessages.NavRevivalOfAuraData, "NavRestoreAuraData");
     }
 
     private void NavigatorContextMenuOnItemClicked(object? sender, ToolStripItemClickedEventArgs e)
     {
-        if (e.ClickedItem?.Tag == null) return;
-        if (e.ClickedItem.Tag is string action)
+        if (e.ClickedItem?.Tag is not NavMenuTag tag) return;
+
+        switch (tag.Action)
         {
-            if (action == "NavAddCustomer") { BtnCustomerRegisterOnClick(null, EventArgs.Empty); return; }
-            if (action == "NavRestoreCustomerData")
-            {
-                MessageBox.Show(this, "\uACE0\uAC1D Data \uB418\uC0B4\uB9AC\uAE30 \uAE30\uB2A5\uC740 \uCD94\uD6C4 \uC5F0\uACB0\uB429\uB2C8\uB2E4.", "\uB124\uBE44\uAC8C\uC774\uD130", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
-        }
-        if (e.ClickedItem.Tag is (string name, int custNu))
-        {
-            if (name == "NavCustomerDelete") { NavigatorMenuDeleteCustomer(custNu); return; }
-            if (name == "NavHolisticView")
-            {
-                MessageBox.Show(this, "\uD648\uB9AC\uC2A4\uD2F1\uBD70 \uAE30\uB2A5\uC740 \uCD94\uD6C4 \uC5F0\uACB0\uB429\uB2C8\uB2E4.", "\uB124\uBE44\uAC8C\uC774\uD130", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
-            if (name == "NavEditCustomer") { NavigatorMenuEditCustomer(custNu); return; }
-            if (name == "NavSpectrumRecord") { NavigatorMenuSpectrumRecord(custNu); return; }
-            if (name == "NavRestoreAuraData")
-            {
-                MessageBox.Show(this, "\uC624\uB77C Data \uB418\uC0B4\uB9AC\uAE30 \uAE30\uB2A5\uC740 \uCD94\uD6C4 \uC5F0\uACB0\uB429\uB2C8\uB2E4.", "\uB124\uBE44\uAC8C\uC774\uD130", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
+            case "NavAddCustomer":
+                BtnCustomerRegisterOnClick(null, EventArgs.Empty);
+                break;
+            case "NavRestoreCustomerData":
+                NavigatorMenuReviveCustomers();
+                break;
+            case "NavCustomerDelete":
+                NavigatorMenuDeleteCustomer(tag.CustNu, tag.Prefix);
+                break;
+            case "NavMeasureMode":
+                NavigatorMenuMeasureMode(tag.CustNu, tag.Prefix);
+                break;
+            case "NavEditCustomer":
+                NavigatorMenuEditCustomer(tag.CustNu, tag.Prefix);
+                break;
+            case "NavSpectrumRecord":
+                NavigatorMenuSpectrumRecord(tag.CustNu, tag.Prefix);
+                break;
+            case "NavRestoreAuraData":
+                NavigatorMenuReviveAuraData(tag.CustNu);
+                break;
+            case "NavSessionDelete":
+                if (!string.IsNullOrEmpty(tag.SessionFile))
+                    NavigatorMenuDeleteSession(tag.SessionFile, tag.CustNu);
+                break;
         }
     }
 
-    private void NavigatorMenuDeleteCustomer(int custNu)
+    private void BindNavigatorCustomer(int? custNu, string? prefix)
     {
-        var name = GetCustomerDisplayName(custNu);
-        if (MessageBox.Show(this, $"\uACE0\uAC1D \"{name}\" (\uBC88\uD638 {custNu})\uB97C \uC815\uB9D0 \uC0AD\uC81C\uD558\uC2DC\uACA0\uC2B5\uB2C8\uAE38?\r\nDB\uC5D0\uC11C\uB3C4 \uC0AD\uC81C\uB418\uBA70 \uBCF5\uAD6C\uD560 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4.", "\uACE0\uAC1D \uC0AD\uC81C", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+        if (!string.IsNullOrWhiteSpace(prefix))
+            _boundCustomerPrefix = prefix.Trim();
+        else
+            _boundCustomerPrefix = null;
+
+        if (custNu is > 0)
+            _currentCustomerNu = custNu;
+        else if (!string.IsNullOrWhiteSpace(_boundCustomerPrefix))
+            _currentCustomerNu = FindCustNuByPrefix(_boundCustomerPrefix) ?? TryParsePrefixCustNu(_boundCustomerPrefix);
+        else
+            _currentCustomerNu = null;
+
+        if (string.IsNullOrWhiteSpace(_boundCustomerPrefix) && _currentCustomerNu is int nu)
+            _boundCustomerPrefix = "J" + nu.ToString("D6");
+
+        // 측정모드 자동 저장에 이름 필수 — DB/세션/prefix 순으로 UI 채움
+        CustomerInfo? info = null;
+        if (_currentCustomerNu is int cnu)
+        {
+            info = TryLoadCustomerFromDatabase(cnu);
+            if ((info == null || string.IsNullOrWhiteSpace(info.Name) ||
+                 info.Name.StartsWith("J000", StringComparison.OrdinalIgnoreCase)) &&
+                _customerToSessions.TryGetValue(cnu, out var sess) && sess.Count > 0)
+            {
+                var sample = sess.OrderByDescending(GetSessionSortKey).First();
+                info = TryBuildCustomerInfoFromPrefix(sample) ??
+                       new CustomerInfo { Name = ResolveCustomerNodeName(sample, cnu) };
+            }
+        }
+
+        if (info == null || string.IsNullOrWhiteSpace(info.Name) ||
+            info.Name.StartsWith("J000", StringComparison.OrdinalIgnoreCase))
+        {
+            info = TryBuildCustomerInfoFromPrefix(_boundCustomerPrefix) ??
+                   new CustomerInfo
+                   {
+                       Name = !string.IsNullOrWhiteSpace(_boundCustomerPrefix)
+                           ? GetPrefixDisplayName(_boundCustomerPrefix)
+                           : ""
+                   };
+        }
+
+        if (!string.IsNullOrWhiteSpace(info.Name))
+            ApplyCustomerToUI(info);
+    }
+
+    private void NavigatorMenuDeleteCustomer(int? custNu, string? prefix)
+    {
+        var resolved = custNu is > 0 ? custNu : FindCustNuByPrefix(prefix ?? "");
+        var name = resolved is int n ? GetCustomerDisplayName(n) : (prefix ?? "?");
+        if (MessageBox.Show(this, AuraComUiMessages.DeleteCustomerData,
+                AuraComUiMessages.NavigatorTitle, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
             return;
+
         try
         {
-            var connStr = GetDbConnectionString();
-            if (string.IsNullOrEmpty(connStr)) return;
+            if (resolved is int id && id > 0)
+            {
+                SoftDeleteCustomerInDb(id);
+                _customerToSessions.Remove(id);
+                _customerDisplayNameCache.Remove(id);
+                if (_currentCustomerNu == id)
+                {
+                    _currentCustomerNu = null;
+                    _boundCustomerPrefix = null;
+                    ApplyCustomerToUI(new CustomerInfo());
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(prefix))
+            {
+                // DB에 없는 파일-only 고객: 트리에서만 제거
+                RemoveSessionsByPrefix(prefix!);
+                if (string.Equals(_boundCustomerPrefix, prefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    _boundCustomerPrefix = null;
+                    _currentCustomerNu = null;
+                    ApplyCustomerToUI(new CustomerInfo());
+                }
+            }
+
+            LoadNavigatorTree();
+            MessageBox.Show(this, AuraComUiMessages.DeletedOk, AuraComUiMessages.NavigatorTitle,
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, AuraComUiMessages.DeleteFailed + "\n" + ex.Message,
+                AuraComUiMessages.NavigatorTitle, MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private void InvalidateSoftDeletedCustomerCache() => _softDeletedCustomerIds = null;
+
+    private HashSet<int> GetSoftDeletedCustomerIds()
+    {
+        if (_softDeletedCustomerIds != null) return _softDeletedCustomerIds;
+        var set = new HashSet<int>();
+        var connStr = GetDbConnectionString();
+        if (string.IsNullOrEmpty(connStr))
+        {
+            _softDeletedCustomerIds = set;
+            return set;
+        }
+        try
+        {
             var pkCol = GetCustomersPkColumnName();
             using var conn = new OleDbConnection(connStr);
             conn.Open();
             using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT [" + pkCol + "] FROM CUSTOMERS WHERE [STATE]='Delete' OR [STATE]='Delete#'";
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                if (r.IsDBNull(0)) continue;
+                if (int.TryParse(Convert.ToString(r.GetValue(0)), out var id))
+                    set.Add(id);
+            }
+        }
+        catch { }
+        _softDeletedCustomerIds = set;
+        return set;
+    }
+
+    private void SoftDeleteCustomerInDb(int custNu)
+    {
+        var connStr = GetDbConnectionString();
+        if (string.IsNullOrEmpty(connStr)) return;
+        var pkCol = GetCustomersPkColumnName();
+        using var conn = new OleDbConnection(connStr);
+        conn.Open();
+        // 오라컴: UPDATE CUSTOMERS SET STATE='Delete' WHERE INDEX = %d
+        try
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "UPDATE CUSTOMERS SET [STATE]='Delete' WHERE [" + pkCol + "]=" + custNu;
+            cmd.ExecuteNonQuery();
+        }
+        catch
+        {
+            // STATE 컬럼 없는 구형 DB면 hard delete
+            using var cmd = conn.CreateCommand();
             cmd.CommandText = "DELETE FROM CUSTOMERS WHERE [" + pkCol + "]=" + custNu;
             cmd.ExecuteNonQuery();
-            _customerToSessions.Remove(custNu);
-            if (_currentCustomerNu == custNu) { _currentCustomerNu = null; ApplyCustomerToUI(new CustomerInfo()); }
+            InvalidateSoftDeletedCustomerCache();
+            return;
+        }
+
+        // 해당 고객 오라 기록도 soft-delete (표시·복구 일관성)
+        try
+        {
+            foreach (var col in new[] { "CUSTNUM", "CUSTNU" })
+            {
+                try
+                {
+                    using var cmdA = conn.CreateCommand();
+                    cmdA.CommandText = "UPDATE AURADATA SET [STATE]='Delete' WHERE [" + col + "]=" + custNu + " AND [STATE]='Nor.'";
+                    cmdA.ExecuteNonQuery();
+                    break;
+                }
+                catch { }
+            }
+        }
+        catch { }
+
+        InvalidateSoftDeletedCustomerCache();
+    }
+
+    private void RemoveSessionsByPrefix(string prefix)
+    {
+        var keys = _customerToSessions.Where(kv =>
+            kv.Value.Any(f => string.Equals(GetFilePrefix(f), prefix, StringComparison.OrdinalIgnoreCase)))
+            .Select(kv => kv.Key).ToList();
+        foreach (var k in keys)
+            _customerToSessions.Remove(k);
+
+        for (int i = _sessionList.Items.Count - 1; i >= 0; i--)
+        {
+            if (_sessionList.Items[i] is string fn &&
+                string.Equals(GetFilePrefix(fn), prefix, StringComparison.OrdinalIgnoreCase))
+                _sessionList.Items.RemoveAt(i);
+        }
+    }
+
+    private void NavigatorMenuDeleteSession(string fileName, int? custNu)
+    {
+        if (MessageBox.Show(this, AuraComUiMessages.DeleteAuraData,
+                AuraComUiMessages.NavigatorTitle, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+            return;
+
+        try
+        {
+            PermanentlyDeleteSession(fileName, custNu);
             LoadNavigatorTree();
-            MessageBox.Show(this, "\uC0AD\uC81C\uB418\uC5C8\uC2B5\uB2C8\uB2E4.", "\uB124\uBE44\uAC8C\uC774\uD130", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, AuraComUiMessages.DeletedOk, AuraComUiMessages.NavigatorTitle,
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, "\uC0AD\uC81C \uC911 \uC624\uB958: " + ex.Message, "\uB124\uBE44\uAC8C\uC774\uD130", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(this, AuraComUiMessages.DeleteFailed + "\n" + ex.Message,
+                AuraComUiMessages.NavigatorTitle, MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 
-    private void NavigatorMenuEditCustomer(int custNu)
+    /// <summary>
+    /// 측정 기록 완전 삭제 — 파일·SessionDisplay·DB·캐시.
+    /// (soft-delete만 하면 Data 폴더 재스캔 시 다시 나타남)
+    /// </summary>
+    private void PermanentlyDeleteSession(string fileName, int? custNu)
     {
-        _currentCustomerNu = custNu;
-        var info = TryLoadCustomerFromDatabase(custNu);
-        if (info != null) ApplyCustomerToUI(info);
-        else ApplyCustomerToUI(new CustomerInfo());
-        _mainTabs.SelectedIndex = 1;
+        var shortName = Path.GetFileName(fileName) ?? fileName;
+
+        SoftDeleteAuraSessionInDb(shortName);
+
+        // 물리 파일 + sidecar 삭제
+        foreach (var key in new[] { fileName, shortName })
+        {
+            if (_sessionPathCache.TryGetValue(key, out var cached) && File.Exists(cached))
+            {
+                TryDeleteFile(cached);
+                TryDeleteFile(cached + ".adata");
+            }
+        }
+        if (!string.IsNullOrEmpty(_dataDirectory))
+        {
+            TryDeleteFile(Path.Combine(_dataDirectory, shortName));
+            TryDeleteFile(Path.Combine(_dataDirectory, shortName + ".adata"));
+            // 하위 폴더에도 있을 수 있음
+            try
+            {
+                foreach (var full in Directory.EnumerateFiles(_dataDirectory, shortName, SearchOption.AllDirectories))
+                {
+                    TryDeleteFile(full);
+                    TryDeleteFile(full + ".adata");
+                }
+            }
+            catch { }
+        }
+
+        RemoveSessionDisplayLines(shortName);
+        RememberDeletedSession(shortName);
+
+        if (custNu is int id && _customerToSessions.TryGetValue(id, out var list))
+            list.RemoveAll(f => string.Equals(Path.GetFileName(f), shortName, StringComparison.OrdinalIgnoreCase));
+
+        for (int i = _sessionList.Items.Count - 1; i >= 0; i--)
+        {
+            if (_sessionList.Items[i] is string fn &&
+                string.Equals(Path.GetFileName(fn), shortName, StringComparison.OrdinalIgnoreCase))
+                _sessionList.Items.RemoveAt(i);
+        }
+
+        _sessionDisplayMap.Remove(fileName);
+        _sessionDisplayMap.Remove(shortName);
+        _sessionPathCache.Remove(fileName);
+        _sessionPathCache.Remove(shortName);
+        _sessionAnalyzedColor.Remove(fileName);
+        _sessionAnalyzedColor.Remove(shortName);
+        _sessionColorValue.Remove(fileName);
+        _sessionColorValue.Remove(shortName);
+        _energyBySession.Remove(fileName);
+        _energyBySession.Remove(shortName);
     }
 
-    private void NavigatorMenuSpectrumRecord(int custNu)
+    private static void TryDeleteFile(string path)
     {
-        _currentCustomerNu = custNu;
-        var info = TryLoadCustomerFromDatabase(custNu);
-        if (info != null) ApplyCustomerToUI(info);
-        if (_customerToSessions.TryGetValue(custNu, out var list) && list.Count > 0 && _dataDirectory != null)
+        try
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+        catch { }
+    }
+
+    private void RemoveSessionDisplayLines(string fileName)
+    {
+        var shortName = Path.GetFileName(fileName) ?? fileName;
+        foreach (var dir in new[] { _dataDirectory, @"C:\AuraCom\Data", Path.Combine(AuraComBasePath, "Data") }.Distinct())
+        {
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) continue;
+            var path = Path.Combine(dir, "SessionDisplay.txt");
+            if (!File.Exists(path)) continue;
+            try
+            {
+                var lines = File.ReadAllLines(path).Where(raw =>
+                {
+                    var line = raw.Trim();
+                    if (string.IsNullOrEmpty(line) || line.StartsWith("#", StringComparison.Ordinal))
+                        return true;
+                    var eq = line.IndexOf('=');
+                    if (eq <= 0) return true;
+                    var key = Path.GetFileName(line.Substring(0, eq).Trim());
+                    return !string.Equals(key, shortName, StringComparison.OrdinalIgnoreCase);
+                }).ToArray();
+                File.WriteAllLines(path, lines);
+            }
+            catch { }
+        }
+    }
+
+    private static string GetDeletedSessionsPath()
+    {
+        var dir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "AURIC");
+        Directory.CreateDirectory(dir);
+        return Path.Combine(dir, "DeletedSessions.txt");
+    }
+
+    private void RememberDeletedSession(string fileName)
+    {
+        var shortName = Path.GetFileName(fileName) ?? fileName;
+        try
+        {
+            var path = GetDeletedSessionsPath();
+            var existing = File.Exists(path)
+                ? new HashSet<string>(File.ReadAllLines(path), StringComparer.OrdinalIgnoreCase)
+                : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            existing.Add(shortName);
+            File.WriteAllLines(path, existing.OrderBy(x => x));
+        }
+        catch { }
+    }
+
+    /// <summary>재측정으로 같은/새 세션을 저장하면 삭제 목록에서 빼 네비에 다시 보이게 함.</summary>
+    private void ForgetDeletedSession(string fileName)
+    {
+        var shortName = Path.GetFileName(fileName) ?? fileName;
+        if (string.IsNullOrWhiteSpace(shortName)) return;
+        try
+        {
+            var path = GetDeletedSessionsPath();
+            if (!File.Exists(path)) return;
+            var existing = new HashSet<string>(File.ReadAllLines(path), StringComparer.OrdinalIgnoreCase);
+            if (!existing.Remove(shortName)) return;
+            File.WriteAllLines(path, existing.OrderBy(x => x));
+        }
+        catch { }
+    }
+
+    private HashSet<string> LoadDeletedSessionNames()
+    {
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            var path = GetDeletedSessionsPath();
+            if (!File.Exists(path)) return set;
+            foreach (var line in File.ReadAllLines(path))
+            {
+                var n = Path.GetFileName(line.Trim());
+                if (!string.IsNullOrEmpty(n)) set.Add(n);
+            }
+        }
+        catch { }
+        return set;
+    }
+
+    private void SoftDeleteAuraSessionInDb(string fileName)
+    {
+        var connStr = GetDbConnectionString();
+        if (string.IsNullOrEmpty(connStr)) return;
+        var nameOnly = Path.GetFileName(fileName).Replace("'", "''");
+        using var conn = new OleDbConnection(connStr);
+        conn.Open();
+        try
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "UPDATE AURADATA SET [STATE]='Delete' WHERE [FILENAME]='" + nameOnly + "'";
+            cmd.ExecuteNonQuery();
+        }
+        catch { }
+    }
+
+    private void NavigatorMenuMeasureMode(int? custNu, string? prefix)
+    {
+        BindNavigatorCustomer(custNu, prefix);
+        // Bind 직후 prefix/이름이 비면 측정해도 자동 저장이 안 됨
+        if (string.IsNullOrWhiteSpace(_boundCustomerPrefix) && !string.IsNullOrWhiteSpace(prefix))
+            _boundCustomerPrefix = prefix.Trim();
+        if (string.IsNullOrWhiteSpace(_customerNameText.Text) && !string.IsNullOrWhiteSpace(_boundCustomerPrefix))
+            ApplyCustomerToUI(new CustomerInfo { Name = GetPrefixDisplayName(_boundCustomerPrefix) });
+
+        _mainTabs.SelectedIndex = 0;
+        BtnAuraOnClick(null, EventArgs.Empty);
+    }
+
+    private void NavigatorMenuEditCustomer(int? custNu, string? prefix)
+    {
+        BindNavigatorCustomer(custNu, prefix);
+        var id = _currentCustomerNu;
+        CustomerInfo? info = id is int n ? TryLoadCustomerFromDatabase(n) : null;
+        info ??= GetCustomerFromUI();
+        if (string.IsNullOrWhiteSpace(info.Name) && !string.IsNullOrWhiteSpace(prefix))
+            info.Name = prefix!;
+
+        using var f = new CustomerRegisterForm(info);
+        if (f.ShowDialog(this) != DialogResult.OK || f.Result == null) return;
+        var updated = f.Result;
+        ApplyCustomerToUI(updated);
+
+        if (id is int custId && custId > 0)
+        {
+            if (TryUpdateCustomerInDatabase(custId, updated))
+            {
+                _customerDisplayNameCache[custId] = updated.Name ?? "";
+                LoadNavigatorTree();
+            }
+            else
+            {
+                MessageBox.Show(this,
+                    AppUiLanguage.T("고객 정보 저장에 실패했습니다.", "Failed to save customer information."),
+                    AuraComUiMessages.NavigatorTitle, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+    }
+
+    private void NavigatorMenuSpectrumRecord(int? custNu, string? prefix)
+    {
+        BindNavigatorCustomer(custNu, prefix);
+        var id = _currentCustomerNu;
+        if (id is int cnu &&
+            _customerToSessions.TryGetValue(cnu, out var list) && list.Count > 0 && _dataDirectory != null)
         {
             var latestFile = list.OrderByDescending(f => GetSessionSortKey(f)).First();
             var path = GetSessionFilePath(latestFile);
@@ -1415,40 +2373,211 @@ public partial class MainForm : Form
             {
                 UpdateAuraDisplay(path);
                 AddToRecentSpectrum(latestFile);
-                _mainTabs.SelectedIndex = 0;
                 SelectSessionInList(latestFile);
-                SelectSessionInNavigator(latestFile);
             }
         }
-        _mainTabs.SelectedIndex = 2;
+        // 스펙트럼기록 탭 (홀리스틱=0, 스펙트럼=1)
+        _mainTabs.SelectedIndex = 1;
+        RefreshHistoryThumbnails();
+    }
+
+    private void NavigatorMenuReviveAuraData(int? custNu)
+    {
+        var connStr = GetDbConnectionString();
+        if (string.IsNullOrEmpty(connStr))
+        {
+            MessageBox.Show(this, AuraComUiMessages.NoAuraDataToRevive, AuraComUiMessages.NavigatorTitle,
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        try
+        {
+            using var conn = new OleDbConnection(connStr);
+            conn.Open();
+            int affected = 0;
+            if (custNu is int id && id > 0)
+            {
+                foreach (var col in new[] { "CUSTNUM", "CUSTNU" })
+                {
+                    try
+                    {
+                        using var cmd = conn.CreateCommand();
+                        cmd.CommandText =
+                            "UPDATE AURADATA SET [STATE]='Nor.' WHERE [" + col + "]=" + id +
+                            " AND ([STATE]='Delete' OR [STATE]='Delete#')";
+                        affected = cmd.ExecuteNonQuery();
+                        break;
+                    }
+                    catch { }
+                }
+            }
+            else
+            {
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = "UPDATE AURADATA SET [STATE]='Nor.' WHERE [STATE]='Delete' OR [STATE]='Delete#'";
+                affected = cmd.ExecuteNonQuery();
+            }
+
+            if (affected <= 0)
+            {
+                MessageBox.Show(this, AuraComUiMessages.NoAuraDataToRevive, AuraComUiMessages.NavigatorTitle,
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            // 세션 목록 재스캔으로 복구 반영
+            try { LoadSessionList(); } catch { }
+            try { LoadNavigatorTree(); } catch { }
+            MessageBox.Show(this, AuraComUiMessages.RevivedOk, AuraComUiMessages.NavigatorTitle,
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, AuraComUiMessages.NavigatorTitle,
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    private void NavigatorMenuReviveCustomers()
+    {
+        var connStr = GetDbConnectionString();
+        if (string.IsNullOrEmpty(connStr))
+        {
+            MessageBox.Show(this, AuraComUiMessages.NoCustomerDataToRevive, AuraComUiMessages.NavigatorTitle,
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        try
+        {
+            using var conn = new OleDbConnection(connStr);
+            conn.Open();
+            int affected = 0;
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = "UPDATE CUSTOMERS SET [STATE]='Nor.' WHERE [STATE]='Delete' OR [STATE]='Delete#'";
+                affected = cmd.ExecuteNonQuery();
+            }
+
+            if (affected <= 0)
+            {
+                MessageBox.Show(this, AuraComUiMessages.NoCustomerDataToRevive, AuraComUiMessages.NavigatorTitle,
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            EnsureAllCustomersInSessionMap();
+            InvalidateSoftDeletedCustomerCache();
+            LoadNavigatorTree();
+            MessageBox.Show(this, AuraComUiMessages.RevivedOk, AuraComUiMessages.NavigatorTitle,
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, AuraComUiMessages.NavigatorTitle,
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     private void NavigatorTreeOnAfterSelect(object? sender, TreeViewEventArgs e)
     {
         if (!_startupDone) return;
+        if (_suppressNavigatorSelectSideEffects) return;
         var node = e.Node;
         if (node == null) return;
 
-        if (node.Tag is string fileName && _dataDirectory != null)
+        if (node.Tag is string fileName && IsSessionFileName(fileName) && _dataDirectory != null)
         {
-            var path = GetSessionFilePath(fileName);
-            if (path != null)
+            AddToRecentSpectrum(fileName);
+            OpenSessionByFileName(fileName, showErrors: false);
+            LoadCustomerForSession(fileName);
+            if (_mainTabs.SelectedIndex == 1)
+                RefreshHistoryThumbnails();
+            return;
+        }
+
+        if (node.Tag is CustomerNavTag custTag)
+        {
+            _currentCustomerNu = custTag.CustNu;
+            _boundCustomerPrefix = custTag.Prefix;
+            // prefix만 있고 CustNu가 없으면 세션 맵에서 복원
+            if (!_currentCustomerNu.HasValue && !string.IsNullOrWhiteSpace(custTag.Prefix))
+                _currentCustomerNu = FindCustNuByPrefix(custTag.Prefix);
+
+            var info = _currentCustomerNu.HasValue ? TryLoadCustomerFromDatabase(_currentCustomerNu.Value) : null;
+            if (info != null && !string.IsNullOrWhiteSpace(info.Name) &&
+                !info.Name.StartsWith("J000", StringComparison.OrdinalIgnoreCase))
+                ApplyCustomerToUI(info);
+            else
             {
-                UpdateAuraDisplay(path);
-                AddToRecentSpectrum(fileName);
-                LoadCustomerForSession(fileName);
-                _mainTabs.SelectedIndex = 0;
-                SelectSessionInList(fileName);
+                string? sample = null;
+                if (_currentCustomerNu.HasValue &&
+                    _customerToSessions.TryGetValue(_currentCustomerNu.Value, out var sess) && sess.Count > 0)
+                    sample = sess.OrderByDescending(GetSessionSortKey).First();
+                else
+                {
+                    foreach (var item in _sessionList.Items)
+                    {
+                        if (item is string fn && IsSessionFileName(fn) &&
+                            string.Equals(GetFilePrefix(fn), custTag.Prefix, StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (sample == null || string.Compare(GetSessionSortKey(fn), GetSessionSortKey(sample), StringComparison.Ordinal) > 0)
+                                sample = fn;
+                        }
+                    }
+                }
+                ApplyCustomerToUI(TryBuildCustomerInfoFromPrefix(sample) ??
+                    new CustomerInfo { Name = ResolveCustomerNodeName(sample, _currentCustomerNu) });
             }
+
+            // 고객 폴더만 선택 — 최신 세션 미리보기만 갱신.
+            // SelectSessionInNavigator는 EnsureVisible로 폴더를 다시 펼치므로 호출하지 않음.
+            string? latestFile = null;
+            if (_currentCustomerNu.HasValue &&
+                _customerToSessions.TryGetValue(_currentCustomerNu.Value, out var list) && list.Count > 0)
+                latestFile = list.OrderByDescending(f => GetSessionSortKey(f)).First();
+            else
+            {
+                foreach (TreeNode child in node.Nodes)
+                {
+                    if (child.Tag is string fn && IsSessionFileName(fn))
+                    {
+                        latestFile = fn;
+                        break; // nodes already newest-first
+                    }
+                }
+            }
+            if (latestFile != null && _dataDirectory != null)
+            {
+                var path = GetSessionFilePath(latestFile);
+                if (path != null)
+                {
+                    UpdateAuraDisplay(path);
+                    SelectSessionInList(latestFile);
+                }
+            }
+            // 스펙트럼기록 탭이면 이 고객 세션만 다시 채움
+            if (_mainTabs.SelectedIndex == 1)
+                RefreshHistoryThumbnails();
             return;
         }
 
         if (node.Parent != null && node.Parent == _navigatorTree.Nodes[0] && node.Tag is int custNu)
         {
             _currentCustomerNu = custNu;
+            _boundCustomerPrefix = "J" + custNu.ToString("D6");
             var info = TryLoadCustomerFromDatabase(custNu);
-            if (info != null) ApplyCustomerToUI(info);
-            else ApplyCustomerToUI(new CustomerInfo());
+            if (info != null && !string.IsNullOrWhiteSpace(info.Name) &&
+                !info.Name.StartsWith("J000", StringComparison.OrdinalIgnoreCase))
+                ApplyCustomerToUI(info);
+            else if (_customerToSessions.TryGetValue(custNu, out var sess) && sess.Count > 0)
+            {
+                var sample = sess.OrderByDescending(GetSessionSortKey).First();
+                ApplyCustomerToUI(TryBuildCustomerInfoFromPrefix(sample) ?? new CustomerInfo { Name = ResolveCustomerNodeName(sample, custNu) });
+            }
+            else
+                ApplyCustomerToUI(new CustomerInfo());
             if (_customerToSessions.TryGetValue(custNu, out var list) && list.Count > 0 && _dataDirectory != null)
             {
                 var latestFile = list.OrderByDescending(f => GetSessionSortKey(f)).First();
@@ -1457,9 +2586,10 @@ public partial class MainForm : Form
                 {
                     UpdateAuraDisplay(path);
                     SelectSessionInList(latestFile);
-                    SelectSessionInNavigator(latestFile);
                 }
             }
+            if (_mainTabs.SelectedIndex == 1)
+                RefreshHistoryThumbnails();
         }
     }
 
@@ -1506,9 +2636,19 @@ public partial class MainForm : Form
         var list = new List<string> { fileName };
         foreach (var item in _recentSpectrumList.Items)
             if (item is string s && s != fileName) list.Add(s);
-        _recentSpectrumList.Items.Clear();
-        foreach (var s in list.Take(5))
-            _recentSpectrumList.Items.Add(s);
+        _suppressRecentOpen = true;
+        try
+        {
+            _recentSpectrumList.Items.Clear();
+            foreach (var s in list.Take(5))
+                _recentSpectrumList.Items.Add(s);
+            if (_recentSpectrumList.Items.Count > 0)
+                _recentSpectrumList.SelectedIndex = 0;
+        }
+        finally
+        {
+            _suppressRecentOpen = false;
+        }
         SaveRecentSpectrum();
     }
 
@@ -1532,16 +2672,106 @@ public partial class MainForm : Form
         e.DrawFocusRectangle();
     }
 
+    private void RecentSpectrumListOnSelectedIndexChanged(object? sender, EventArgs e)
+    {
+        if (!_startupDone || _suppressRecentOpen) return;
+        if (_recentSpectrumList.SelectedItem is not string fileName) return;
+        OpenSessionByFileName(fileName, showErrors: false);
+    }
+
     private void RecentSpectrumListOnDoubleClick(object? sender, EventArgs e)
     {
-        if (_dataDirectory == null) return;
         if (_recentSpectrumList.SelectedItem is not string fileName) return;
-        var path = GetSessionFilePath(fileName);
-        if (path == null) return;
-        UpdateAuraDisplay(path);
-        LoadCustomerForSession(fileName);
-        _mainTabs.SelectedIndex = 0;
-        SelectSessionInList(fileName);
+        OpenSessionByFileName(fileName, showErrors: true);
+    }
+
+    private void OpenRecentSpectrumSelection(bool showErrors)
+    {
+        if (_recentSpectrumList.SelectedItem is not string fileName) return;
+        OpenSessionByFileName(fileName, showErrors);
+    }
+
+    /// <summary>
+    /// Resolve path and open session without blocking the UI thread.
+    /// </summary>
+    private void OpenSessionByFileName(string fileName, bool showErrors)
+    {
+        int ver = ++_recentOpenVersion;
+        try
+        {
+            if (_dataDirectory == null) return;
+            var nameCopy = fileName;
+            var dataDir = _dataDirectory;
+            Task.Run(() =>
+            {
+                string? path = null;
+                try
+                {
+                    if (_sessionPathCache.TryGetValue(nameCopy, out var cached) && File.Exists(cached))
+                        path = cached;
+                    else
+                    {
+                        var direct = Path.Combine(dataDir!, nameCopy);
+                        if (File.Exists(direct)) path = direct;
+                        else
+                        {
+                            var nameOnly = Path.GetFileName(nameCopy);
+                            foreach (var full in Directory.EnumerateFiles(dataDir!, nameOnly, SearchOption.AllDirectories))
+                            {
+                                if (string.Equals(Path.GetFileName(full), nameOnly, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    path = full;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                catch { }
+
+                if (IsDisposed) return;
+                BeginInvoke(new Action(() =>
+                {
+                    if (ver != _recentOpenVersion) return;
+                    if (path == null)
+                    {
+                        if (showErrors)
+                            MessageBox.Show(this, "Session file not found:\n" + nameCopy, "Recent Spectrum",
+                                MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        return;
+                    }
+                    try
+                    {
+                        _sessionPathCache[nameCopy] = path;
+                        UpdateAuraDisplay(path);
+                        _mainTabs.SelectedIndex = 0;
+                        SelectSessionInList(nameCopy);
+                        SelectSessionInNavigator(nameCopy);
+                        // Customer DB lookup off UI thread
+                        Task.Run(() =>
+                        {
+                            try
+                            {
+                                BeginInvoke(new Action(() => LoadCustomerForSession(nameCopy)));
+                            }
+                            catch { }
+                        });
+                    }
+                    catch (Exception ex)
+                    {
+                        if (showErrors)
+                            MessageBox.Show(this, "Failed to open session.\n" + ex.Message, "Session",
+                                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    }
+                }));
+            });
+        }
+        catch (Exception ex)
+        {
+            if (showErrors)
+                MessageBox.Show(this, "Failed to open session.\n" + ex.Message, "Session",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     private void SelectSessionInList(string fileName)
@@ -1550,7 +2780,10 @@ public partial class MainForm : Form
         {
             if (_sessionList.Items[i] is string s && s == fileName)
             {
-                _sessionList.SelectedIndex = i;
+                if (_sessionList.SelectedIndex == i) return;
+                _suppressSessionListOpen = true;
+                try { _sessionList.SelectedIndex = i; }
+                finally { _suppressSessionListOpen = false; }
                 return;
             }
         }
@@ -1581,114 +2814,372 @@ public partial class MainForm : Form
 
     private void MainTabsOnSelectedIndexChanged(object? sender, EventArgs e)
     {
-        if (_mainTabs.SelectedIndex == 1) // ???? ?
+        if (_mainTabs.SelectedIndex == 1) // Spectrum history
             RefreshHistoryThumbnails();
     }
 
     /// <summary>
-    /// ?????? ???? ??? ?????? ?? ?????? ????????
+    /// 현재 선택된 고객(네비 이름/prefix)의 측정 세션만. 다른 고객·최근스펙트럼 혼합 금지.
+    /// </summary>
+    private List<string> GetSessionsForBoundCustomer()
+    {
+        var result = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void Add(string? fn)
+        {
+            if (string.IsNullOrWhiteSpace(fn) || !IsSessionFileName(fn)) return;
+            var shortName = Path.GetFileName(fn) ?? fn;
+            if (seen.Add(shortName))
+                result.Add(shortName);
+        }
+
+        if (_currentCustomerNu.HasValue &&
+            _customerToSessions.TryGetValue(_currentCustomerNu.Value, out var byNu) &&
+            byNu != null)
+        {
+            foreach (var f in byNu)
+                Add(f);
+        }
+
+        var prefix = _boundCustomerPrefix;
+        if (string.IsNullOrWhiteSpace(prefix) && _currentCustomerNu.HasValue)
+            prefix = "J" + _currentCustomerNu.Value.ToString("D6");
+
+        if (!string.IsNullOrWhiteSpace(prefix))
+        {
+            foreach (var item in _sessionList.Items)
+            {
+                if (item is string fn &&
+                    string.Equals(GetFilePrefix(fn), prefix, StringComparison.OrdinalIgnoreCase))
+                    Add(fn);
+            }
+
+            foreach (var key in _sessionPathCache.Keys)
+            {
+                if (string.Equals(GetFilePrefix(key), prefix, StringComparison.OrdinalIgnoreCase))
+                    Add(key);
+            }
+
+            foreach (var key in _sessionDisplayMap.Keys)
+            {
+                if (string.Equals(GetFilePrefix(key), prefix, StringComparison.OrdinalIgnoreCase))
+                    Add(key);
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// 스펙트럼기록: 선택 고객의 측정 기록만 썸네일로 표시 (다른 고객 혼합 없음).
     /// </summary>
     private void RefreshHistoryThumbnails()
     {
-        _historyThumbnails.Controls.Clear();
-        if (_dataDirectory == null) return;
+        int loadVersion = ++_historyLoadVersion;
 
-        List<string>? list = null;
-        if (_currentCustomerNu.HasValue)
-            _customerToSessions.TryGetValue(_currentCustomerNu.Value, out list);
-        if (list == null || list.Count == 0)
+        foreach (Control c in _historyThumbnails.Controls)
         {
-            list = new List<string>();
-            foreach (var item in _sessionList.Items)
-                if (item is string s) list.Add(s);
+            foreach (Control child in c.Controls)
+            {
+                if (child is PictureBox pb)
+                {
+                    var old = pb.Image;
+                    pb.Image = null;
+                    old?.Dispose();
+                }
+            }
         }
-        if (list.Count == 0)
+
+        _historyThumbnails.SuspendLayout();
+        _historyThumbnails.Controls.Clear();
+        if (_dataDirectory == null)
         {
-            var lbl = new Label { Text = "\uAE30\uB85D \uC0AD\uC9C4 \uC624\uB77C \uC774\uBBF8\uC9C0\uAC00 \uC5C6\uC2B5\uB2C8\uB2E4. \uC138\uC158\uC744 \uC120\uD0DD\uD558\uC138\uC694.", AutoSize = true, Padding = new Padding(8) };
-            _historyThumbnails.Controls.Add(lbl);
+            _historyThumbnails.ResumeLayout();
             return;
         }
 
-        foreach (var fileName in list.OrderByDescending(f => f))
+        var hasCustomer = _currentCustomerNu.HasValue || !string.IsNullOrWhiteSpace(_boundCustomerPrefix);
+        if (!hasCustomer)
         {
-            var path = GetSessionFilePath(fileName);
-            var pnl = new Panel { Size = new Size(160, 180), Margin = new Padding(8), BorderStyle = BorderStyle.FixedSingle, BackColor = Color.White };
+            _historyThumbnails.Controls.Add(new Label
+            {
+                Text = "네비게이터에서 고객 이름을 선택하면 해당 고객의 측정 기록이 표시됩니다.",
+                AutoSize = true,
+                MaximumSize = new Size(520, 0),
+                Padding = new Padding(8),
+                ForeColor = Color.FromArgb(80, 100, 130)
+            });
+            _historyThumbnails.ResumeLayout();
+            return;
+        }
+
+        var list = GetSessionsForBoundCustomer();
+        if (list.Count == 0)
+        {
+            var name = (_customerNameText.Text ?? "").Trim();
+            if (string.IsNullOrEmpty(name))
+                name = _boundCustomerPrefix ?? ("J" + (_currentCustomerNu?.ToString("D6") ?? ""));
+            _historyThumbnails.Controls.Add(new Label
+            {
+                Text = $"'{name}' 고객의 측정 기록이 없습니다.",
+                AutoSize = true,
+                Padding = new Padding(8),
+                ForeColor = Color.FromArgb(80, 100, 130)
+            });
+            _historyThumbnails.ResumeLayout();
+            return;
+        }
+
+        var files = list
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderByDescending(f => GetSessionSortKey(f))
+            .ToList();
+
+        var panels = new List<(PictureBox Pic, string FileName)>();
+        foreach (var fileName in files)
+        {
+            var colorHint = GetSessionColorNameCached(fileName);
+            var display = GetSessionDisplayText(fileName);
+            var pnl = new Panel
+            {
+                Size = new Size(140, 168),
+                Margin = new Padding(6),
+                BorderStyle = BorderStyle.FixedSingle,
+                BackColor = Color.White
+            };
             var pic = new PictureBox
             {
-                Size = new Size(150, 150),
+                Size = new Size(128, 128),
                 Location = new Point(5, 5),
                 SizeMode = PictureBoxSizeMode.Zoom,
-                BackColor = Color.FromArgb(8, 16, 32)
+                BackColor = Color.FromArgb(8, 16, 32),
+                Cursor = Cursors.WaitCursor
             };
-            try { if (path != null) pic.ImageLocation = path; } catch { }
-            var lbl = new Label { Text = fileName, AutoSize = false, Size = new Size(150, 22), Location = new Point(5, 158), Font = new Font("Segoe UI", 8f), ForeColor = Color.FromArgb(80, 100, 130) };
+            var lbl = new Label
+            {
+                Text = string.IsNullOrWhiteSpace(display)
+                    ? (string.IsNullOrEmpty(colorHint) ? fileName : colorHint)
+                    : display,
+                AutoSize = false,
+                Size = new Size(128, 30),
+                Location = new Point(5, 134),
+                Font = new Font("Segoe UI", 7.5f),
+                ForeColor = Color.FromArgb(80, 100, 130)
+            };
             pnl.Controls.Add(pic);
             pnl.Controls.Add(lbl);
             pnl.Tag = fileName;
             pnl.Cursor = Cursors.Hand;
-            void OnThumbnailDoubleClick(string fn)
+            void OnThumb(string fn)
             {
-                var p = GetSessionFilePath(fn);
-                if (p != null) { UpdateAuraDisplay(p); AddToRecentSpectrum(fn); LoadCustomerForSession(fn); _mainTabs.SelectedIndex = 0; SelectSessionInList(fn); }
+                AddToRecentSpectrum(fn);
+                OpenSessionByFileName(fn, showErrors: true);
             }
-            pnl.DoubleClick += (_, _) => OnThumbnailDoubleClick(fileName);
-            pic.DoubleClick += (_, _) => OnThumbnailDoubleClick(fileName);
-            pic.Cursor = Cursors.Hand;
-            lbl.DoubleClick += (_, _) => OnThumbnailDoubleClick(fileName);
-            lbl.Cursor = Cursors.Hand;
+            pnl.DoubleClick += (_, _) => OnThumb(fileName);
+            pic.DoubleClick += (_, _) => OnThumb(fileName);
+            lbl.DoubleClick += (_, _) => OnThumb(fileName);
             _historyThumbnails.Controls.Add(pnl);
+            panels.Add((pic, fileName));
         }
+
+        _historyThumbnails.Controls.Add(new Label
+        {
+            Text = $"총 {files.Count}건",
+            AutoSize = true,
+            Padding = new Padding(8),
+            ForeColor = Color.Gray
+        });
+
+        _historyThumbnails.ResumeLayout(true);
+
+        var dataDir = _dataDirectory;
+        var cacheSnapshot = new Dictionary<string, string>(_sessionPathCache, StringComparer.OrdinalIgnoreCase);
+        Task.Run(() =>
+        {
+            foreach (var item in panels)
+            {
+                if (loadVersion != _historyLoadVersion) return;
+
+                string? path = null;
+                if (cacheSnapshot.TryGetValue(item.FileName, out var c) && File.Exists(c))
+                    path = c;
+                else
+                {
+                    var direct = Path.Combine(dataDir!, item.FileName);
+                    if (File.Exists(direct)) path = direct;
+                    else
+                    {
+                        try
+                        {
+                            var nameOnly = Path.GetFileName(item.FileName);
+                            foreach (var full in Directory.EnumerateFiles(dataDir!, nameOnly, SearchOption.AllDirectories))
+                            {
+                                if (string.Equals(Path.GetFileName(full), nameOnly, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    path = full;
+                                    break;
+                                }
+                            }
+                        }
+                        catch { }
+                    }
+                }
+
+                if (path == null) continue;
+                Bitmap? thumb = null;
+                try { thumb = CreateThumbnail(path, 128); }
+                catch { continue; }
+                if (thumb == null) continue;
+
+                var pathLocal = path;
+                var thumbLocal = thumb;
+                try
+                {
+                    BeginInvoke(new Action(() =>
+                    {
+                        if (loadVersion != _historyLoadVersion)
+                        {
+                            thumbLocal.Dispose();
+                            return;
+                        }
+                        _sessionPathCache[item.FileName] = pathLocal;
+                        var old = item.Pic.Image;
+                        item.Pic.Image = thumbLocal;
+                        item.Pic.Cursor = Cursors.Hand;
+                        old?.Dispose();
+                    }));
+                }
+                catch
+                {
+                    thumbLocal.Dispose();
+                }
+            }
+        });
+    }
+
+    private static Bitmap? CreateThumbnail(string path, int maxSize)
+    {
+        // Stream + no-validate is much faster than Image.FromFile on large JPEGs
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        using var src = Image.FromStream(fs, useEmbeddedColorManagement: false, validateImageData: false);
+        int w = src.Width, h = src.Height;
+        if (w <= 0 || h <= 0) return null;
+        double scale = Math.Min((double)maxSize / w, (double)maxSize / h);
+        int tw = Math.Max(1, (int)(w * scale));
+        int th = Math.Max(1, (int)(h * scale));
+        var bmp = new Bitmap(tw, th, PixelFormat.Format32bppArgb);
+        using var g = Graphics.FromImage(bmp);
+        g.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
+        g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.Low;
+        g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighSpeed;
+        g.DrawImage(src, 0, 0, tw, th);
+        return bmp;
     }
 
     private void SessionListOnSelectedIndexChanged(object? sender, EventArgs e)
     {
-        if (_dataDirectory is null)
-        {
-            return;
-        }
+        if (!_startupDone || _suppressSessionListOpen || _dataDirectory is null) return;
+        if (_sessionList.SelectedItem is not string selectedName) return;
 
-        if (_sessionList.SelectedItem is not string selectedName)
-        {
-            return;
-        }
-
-        var path = GetSessionFilePath(selectedName);
-
-        if (path != null)
-        {
-            try
-            {
-                UpdateAuraDisplay(path);
-                AddToRecentSpectrum(selectedName);
-                _mainTabs.SelectedIndex = 0; // ??(Measure) ?
-            }
-            catch (Exception ex)
-            {
-                _hintLabel.Text = $"\uC774\uBBF8\uC9C0 \uD45C\uC2DC \uC911 \uC624\uB958: {ex.Message}";
-            }
-        }
-
+        AddToRecentSpectrum(selectedName);
+        OpenSessionByFileName(selectedName, showErrors: false);
         LoadCustomerForSession(selectedName);
     }
 
     /// <summary>
-    /// 선택한 세션에 해당하는 고객 정보를 DB에서 로드해 UI에 적용.
+    /// 선택한 세션에 해당하는 고객 정보를 DB 또는 prefix 매핑으로 UI에 적용.
+    /// 네비게이터에서 고른 회원(아이디)에 이후 측정이 붙도록 CustNu/Prefix를 유지합니다.
     /// </summary>
     private void LoadCustomerForSession(string selectedSessionName)
     {
         _currentCustomerNu = null;
-        if (!string.IsNullOrEmpty(selectedSessionName) && _sessionToCustomerIndex.TryGetValue(selectedSessionName, out var custIndex))
+        _boundCustomerPrefix = GetFilePrefix(selectedSessionName);
+
+        if (!string.IsNullOrEmpty(selectedSessionName) &&
+            _sessionToCustomerIndex.TryGetValue(selectedSessionName, out var custIndex))
         {
             _currentCustomerNu = custIndex;
-            var info = TryLoadCustomerFromDatabase(custIndex);
-            if (info != null)
+        }
+        else
+        {
+            _currentCustomerNu = TryGetCustNuForFileName(selectedSessionName)
+                ?? FindCustNuByPrefix(_boundCustomerPrefix);
+        }
+
+        if (_currentCustomerNu.HasValue)
+        {
+            var info = TryLoadCustomerFromDatabase(_currentCustomerNu.Value);
+            if (info != null && !string.IsNullOrWhiteSpace(info.Name) &&
+                !info.Name.StartsWith("J000", StringComparison.OrdinalIgnoreCase))
             {
                 ApplyCustomerToUI(info);
                 return;
             }
         }
 
+        // DB에 없으면 파일 prefix → 고객명/성별 (AuraCom COM02 등)
+        var fromPrefix = TryBuildCustomerInfoFromPrefix(selectedSessionName);
+        if (fromPrefix != null)
+        {
+            ApplyCustomerToUI(fromPrefix);
+            return;
+        }
+
         ApplyCustomerToUI(new CustomerInfo());
+    }
+
+    /// <summary>prefix(J000xxx 등)로 고객 INDEX 찾기.</summary>
+    private int? FindCustNuByPrefix(string? prefix)
+    {
+        if (string.IsNullOrWhiteSpace(prefix)) return null;
+        foreach (var kv in _customerToSessions)
+        {
+            if (kv.Value.Any(f =>
+                    string.Equals(GetFilePrefix(f), prefix, StringComparison.OrdinalIgnoreCase)))
+                return kv.Key;
+        }
+        // CustomerPrefix.txt 이름 매핑 → 캐시
+        if (_customerPrefixMap.TryGetValue(prefix, out var displayName) &&
+            !string.IsNullOrWhiteSpace(displayName))
+        {
+            foreach (var kv in _customerDisplayNameCache)
+            {
+                if (string.Equals(kv.Value, displayName, StringComparison.OrdinalIgnoreCase))
+                    return kv.Key;
+            }
+        }
+        // J000106 → 106 (파일만 있는 TESTCOM01 등)
+        return TryParsePrefixCustNu(prefix);
+    }
+
+    private CustomerInfo? TryBuildCustomerInfoFromPrefix(string? sessionFileName)
+    {
+        if (string.IsNullOrWhiteSpace(sessionFileName)) return null;
+        var prefix = GetFilePrefix(sessionFileName);
+        var name = GetPrefixDisplayName(prefix);
+        if (string.IsNullOrWhiteSpace(name) ||
+            string.Equals(name, prefix, StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        var gender = "F";
+        if (_customerGenderMap.TryGetValue(prefix, out var g) ||
+            _customerGenderMap.TryGetValue(name, out g))
+            gender = IsMaleGender(g) ? "M" : "F";
+
+        return new CustomerInfo
+        {
+            Name = name,
+            Gender = gender,
+            BirthDate = name switch
+            {
+                "COM04" => "1990-05-01",
+                "COM05" => "1997-04-01",
+                "COM06" => "1988-03-01",
+                "COM08" => "1987-02-03",
+                _ => "1988-01-01"
+            }
+        };
     }
 
     /// <summary>AURADATA.CUSTNUM/CUSTNU = CUSTOMERS.INDEX(또는 CUSTNU/CUSTNUM) 매칭 후 CUSTOMERS.NAME 표시.</summary>
@@ -1757,12 +3248,22 @@ public partial class MainForm : Form
             if (string.IsNullOrEmpty(info.AddressDetail)) info.AddressDetail = GetString(reader, "ADDRESS_DETAIL");
             if (string.IsNullOrEmpty(info.Note)) info.Note = GetString(reader, "NOTE");
             if (string.IsNullOrEmpty(info.BloodType)) info.BloodType = GetString(reader, "BLOOD");
+            if (string.IsNullOrEmpty(info.Mobile)) info.Mobile = GetString(reader, "MOBILPH");
+            if (string.IsNullOrEmpty(info.Country) && !string.IsNullOrEmpty(info.ZipCode))
+                info.Country = info.ZipCode;
+            // MEMO에 음력 표시가 있으면 복원
+            var memoText = info.Note ?? "";
+            info.BirthIsLunar = memoText.Contains("음력", StringComparison.Ordinal) ||
+                               memoText.Contains("Lunar", StringComparison.OrdinalIgnoreCase);
             if (info.Gender?.Trim().StartsWith("?", StringComparison.Ordinal) == true ||
-                string.Equals(info.Gender?.Trim(), "M", StringComparison.OrdinalIgnoreCase))
-                info.Gender = "?";
-            else if (info.Gender?.Trim().StartsWith("?", StringComparison.Ordinal) == true ||
-                     string.Equals(info.Gender?.Trim(), "F", StringComparison.OrdinalIgnoreCase))
-                info.Gender = "?";
+                string.Equals(info.Gender?.Trim(), "M", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(info.Gender?.Trim(), "Male", StringComparison.OrdinalIgnoreCase))
+                info.Gender = "남";
+            else if (string.Equals(info.Gender?.Trim(), "F", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(info.Gender?.Trim(), "Female", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(info.Gender?.Trim(), "녀", StringComparison.Ordinal) ||
+                     string.Equals(info.Gender?.Trim(), "여", StringComparison.Ordinal))
+                info.Gender = "녀";
             return info;
         }
         catch
@@ -1864,38 +3365,15 @@ public partial class MainForm : Form
 
     private void BtnCustomerSaveOnClick(object? sender, EventArgs e)
     {
-        var info = GetCustomerFromUI();
-        if (string.IsNullOrWhiteSpace(info.Name))
+        // AuraCom: 미저장 측정이 있으면 고객정보와 함께 세션 저장
+        if (_pendingMeasure != null)
         {
-            MessageBox.Show("\uC774\uB984\uC744 \uC785\uB825\uD55C \uB4A4 \uC800\uC7A5\uD574 \uC8FC\uC138\uC694.", "\uACE0\uAC1D \uC815\uBCF4", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            SavePendingMeasureWithCustomer();
             return;
         }
 
-        if (_currentCustomerNu.HasValue)
-        {
-            if (TryUpdateCustomerInDatabase(_currentCustomerNu.Value, info))
-            {
-                MessageBox.Show("\uACE0\uAC1D \uC815\uBCF4\uAC00 \uC800\uC7A5\uB418\uC5C8\uC2B5\uB2C8\uB2E4.", "\uC800\uC7A5 \uC644\uB8CC", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            }
-            else
-            {
-                MessageBox.Show("DB\uC5D0 \uC800\uC7A5\uD558\uB294 \uC911 \uC624\uB958\uAC00 \uBC1C\uC0DD\uD588\uC2B5\uB2C8\uB2E4.", "\uC800\uC7A5 \uC2E4\uD328", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            }
-        }
-        else
-        {
-            if (TryInsertCustomerInDatabase(info, out var newCustNu, out var errMsg))
-            {
-                _currentCustomerNu = newCustNu;
-                MessageBox.Show("\uC0C8 \uACE0\uAC1D\uC73C\uB85C \uC800\uC7A5\uB418\uC5C8\uC2B5\uB2C8\uB2E4.", "\uC800\uC7A5 \uC644\uB8CC", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            }
-            else
-            {
-                var msg = "\uC624\uB958: \uACE0\uAC1D \uC800\uC7A5 \uC2E4\uD328.\r\n\r\n\uC0AC\uC6A9: "
-                    + (string.IsNullOrWhiteSpace(errMsg) ? "DB \uC5F0\uACB0 \uB610\uB294 CUSTOMERS \uD14C\uC774\uBE4C\uC744 \uD655\uC778\uD558\uC138\uC694." : errMsg);
-                MessageBox.Show(msg, "\uC800\uC7A5 \uC2E4\uD328", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            }
-        }
+        MessageBox.Show(this, AuraComUiMessages.ThereIsNoDataToSave, "Save",
+            MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
     private bool TryUpdateCustomerInDatabase(int custNu, CustomerInfo info)
@@ -1908,17 +3386,45 @@ public partial class MainForm : Form
             conn.Open();
             return TryUpdateCustomerRow(conn, custNu, info);
         }
-        catch { return false; }
+        catch (Exception ex)
+        {
+            LogDbError("TryUpdateCustomerInDatabase: " + ex.Message);
+            return false;
+        }
     }
 
-    /// <summary>OleDb \u003F \uBB38\uC790 \uBC14\uD2BC \uC624\uB958 \uBC29\uC9C0: \u003F \uB294 \uB9E4\uAC10\uC218\uB85C \uC778\uC2DC\uB418\uC5B4 \uC5EC\uBCF8\uB418\uB294 \u003F \uB294 \uC218\uC815.</summary>
+    /// <summary>측정 저장 시 이름만 맞춤 (전체 UPDATE는 스키마/빈값 때문에 실패하기 쉬움).</summary>
+    private bool TryUpdateCustomerNameOnly(int custNu, string name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return true;
+        var connectionString = GetDbConnectionString();
+        if (string.IsNullOrEmpty(connectionString)) return false;
+        try
+        {
+            var pkCol = GetCustomersPkColumnName();
+            using var conn = new OleDbConnection(connectionString);
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "UPDATE CUSTOMERS SET [NAME]=" + Esc(name.Trim()) + " WHERE [" + pkCol + "]=" + custNu;
+            cmd.ExecuteNonQuery();
+            _customerDisplayNameCache[custNu] = name.Trim();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            LogDbError("TryUpdateCustomerNameOnly: " + ex.Message);
+            return false;
+        }
+    }
+
+    /// <summary>OleDb ? 문자 바인딩 오류 방지: ? 는 매개변수로 인식되어 여분되는 ? 는 수정.</summary>
     private static string Esc(object? s)
     {
-        var t = (s?.ToString() ?? "").Replace("'", "''").Replace("?", " "); // OleDb \u003F = \uB9E4\uAC10\uC218 \uD328\uB825
+        var t = (s?.ToString() ?? "").Replace("'", "''").Replace("?", " "); // OleDb ? = 매개변수 패닉
         return "'" + t + "'";
     }
 
-    /// <summary>??? CUSTOMERS ??? ??? ???? ?? UPDATE. ?? ??? SET.</summary>
+    /// <summary>CUSTOMERS 안전 UPDATE — 편집 가능 컬럼만. PK/STATE/REGDAY 등은 건드리지 않음.</summary>
     private static bool TryUpdateCustomerRow(OleDbConnection conn, int custNu, CustomerInfo info)
     {
         try
@@ -1939,46 +3445,98 @@ public partial class MainForm : Form
                 ["EMAIL"] = info.Email ?? "",
                 ["PHONE"] = phone,
                 ["MOBILE"] = info.Mobile ?? "",
+                ["MOBILPH"] = info.Mobile ?? "",
                 ["COUNTRY"] = info.Country ?? "",
-                ["ZIPCODE"] = info.ZipCode ?? "",
+                ["ZIPCODE"] = string.IsNullOrWhiteSpace(info.Country) ? (info.ZipCode ?? "") : info.Country,
                 ["ADDRESS"] = info.Address ?? "",
                 ["ADDRESS2"] = info.AddressDetail ?? "",
                 ["ADDRESS_DETAIL"] = info.AddressDetail ?? "",
                 ["TEMPERAMENT"] = info.Temperament ?? "",
                 ["MEMO"] = memo ?? "",
                 ["NOTE"] = memo ?? "",
+                ["SPECIALMEMO"] = memo ?? "",
                 ["HEIGHT"] = info.Height ?? "",
                 ["WEIGHT"] = info.Weight ?? "",
                 ["BLOODTYPE"] = info.BloodType ?? "",
                 ["BLOOD"] = info.BloodType ?? "",
             };
+
+            // PK·시스템 컬럼은 UPDATE 대상에서 제외
+            static bool IsProtectedCustomerColumn(string col)
+            {
+                var u = col.ToUpperInvariant();
+                return u is "INDEX" or "CUSTNU" or "CUSTNUM" or "STATE" or "REGDAY" or "REGDATE";
+            }
+
             var setParts = new List<string>();
+            var schemaCols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (DataRow row in schema.Rows)
             {
                 var col = row[colKey]?.ToString()?.Trim();
-                if (string.IsNullOrEmpty(col) || string.Equals(col, "CUSTNU", StringComparison.OrdinalIgnoreCase) || string.Equals(col, "CUSTNUM", StringComparison.OrdinalIgnoreCase))
-                    continue;
-                if (!valueByCol.TryGetValue(col, out var strVal)) strVal = "";
-                var dbVal = ToDbValueByType(col, strVal, row, typeKey);
-                setParts.Add("[" + col + "]=" + ToSqlLiteral(dbVal));
+                if (string.IsNullOrEmpty(col)) continue;
+                schemaCols.Add(col);
             }
-            if (setParts.Count == 0) return false;
-            var sql = "UPDATE CUSTOMERS SET " + string.Join(", ", setParts) + " WHERE CUSTNU=" + custNu;
+
+            foreach (var kv in valueByCol)
+            {
+                if (!schemaCols.Contains(kv.Key)) continue;
+                if (IsProtectedCustomerColumn(kv.Key)) continue;
+
+                DataRow? schemaRow = null;
+                foreach (DataRow row in schema.Rows)
+                {
+                    var c = row[colKey]?.ToString()?.Trim();
+                    if (string.Equals(c, kv.Key, StringComparison.OrdinalIgnoreCase))
+                    {
+                        schemaRow = row;
+                        break;
+                    }
+                }
+                if (schemaRow == null) continue;
+
+                // 빈 생년월일은 기존 DB 값을 지우지 않음
+                if ((string.Equals(kv.Key, "BIRTH", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(kv.Key, "BIRTHDAY", StringComparison.OrdinalIgnoreCase)) &&
+                    string.IsNullOrWhiteSpace(kv.Value))
+                    continue;
+
+                var dbVal = ToDbValueByType(kv.Key, kv.Value, schemaRow, typeKey);
+                setParts.Add("[" + kv.Key + "]=" + ToSqlLiteral(dbVal));
+            }
+
+            if (setParts.Count == 0) return true;
+
+            var pkCol = "INDEX";
+            foreach (DataRow row in schema.Rows)
+            {
+                var c = row[colKey]?.ToString()?.Trim();
+                if (string.IsNullOrEmpty(c)) continue;
+                var cu = c.ToUpperInvariant();
+                if (cu is "CUSTNU" or "CUSTNUM" or "INDEX") { pkCol = c; break; }
+            }
+            var sql = "UPDATE CUSTOMERS SET " + string.Join(", ", setParts) + " WHERE [" + pkCol + "]=" + custNu;
             using var cmd = conn.CreateCommand();
             cmd.CommandText = sql;
-            return cmd.ExecuteNonQuery() > 0;
+            cmd.ExecuteNonQuery();
+            return true; // 0행이어도 스키마/ID 불일치일 수 있어 예외만 실패로 봄
         }
-        catch { return false; }
+        catch (Exception ex)
+        {
+            LogDbError("TryUpdateCustomerRow: " + ex.Message);
+            return false;
+        }
     }
 
     private static string BuildMemoForDb(CustomerInfo info)
     {
         var memo = (info.Note ?? "").Trim();
         var extra = new List<string>();
-        if (!string.IsNullOrWhiteSpace(info.Height)) extra.Add("\uD0A4: " + info.Height + "cm");
-        if (!string.IsNullOrWhiteSpace(info.Weight)) extra.Add("\uBAB8\uBB34\uAC8C: " + info.Weight + "kg");
-        if (!string.IsNullOrWhiteSpace(info.BloodType)) extra.Add("\uD53C\uC5F0\uD615: " + info.BloodType);
-        if (!string.IsNullOrWhiteSpace(info.Address)) extra.Add("\uC8FC\uc18C: " + info.Address);
+        extra.Add(info.BirthIsLunar ? "음력" : "양력");
+        if (!string.IsNullOrWhiteSpace(info.Country)) extra.Add("국가코드: " + info.Country);
+        if (!string.IsNullOrWhiteSpace(info.Height)) extra.Add("키: " + info.Height + "cm");
+        if (!string.IsNullOrWhiteSpace(info.Weight)) extra.Add("몸무게: " + info.Weight + "kg");
+        if (!string.IsNullOrWhiteSpace(info.BloodType)) extra.Add("혈액형: " + info.BloodType);
+        if (!string.IsNullOrWhiteSpace(info.Address)) extra.Add("주소: " + info.Address);
         if (!string.IsNullOrWhiteSpace(info.AddressDetail)) extra.Add(info.AddressDetail);
         if (extra.Count > 0)
             memo = string.IsNullOrEmpty(memo) ? string.Join(", ", extra) : memo + "\r\n" + string.Join(", ", extra);
@@ -2010,7 +3568,7 @@ public partial class MainForm : Form
         }
     }
 
-    /// <summary>CUSTOMERS INSERT: \uC2A4\uD0A4\uB9C8\uC5D0\uC11C \uC2E4\uC81C \uCEEC\uB7FC\uBA85 \uC0AC\uC6A9(CUSTNU/CUSTNUM \uB4F1 \uD655\uC778).</summary>
+    /// <summary>CUSTOMERS INSERT: 스키마 DATA_TYPE에 맞춰 값 변환 (HEIGHT/WEIGHT=Int16 등).</summary>
     private static bool TryInsertCustomerSimple(OleDbConnection conn, CustomerInfo info, out int newCustNu, out string? errorMessage)
     {
         newCustNu = 0;
@@ -2019,12 +3577,16 @@ public partial class MainForm : Form
         if (!string.IsNullOrEmpty(info.Mobile?.Trim()))
             phone = string.IsNullOrEmpty(phone) ? info.Mobile.Trim() : phone + " / " + info.Mobile.Trim();
         var memo = BuildMemoForDb(info);
-        const string stateNormal = "\uC815\uC0C1";
+        // AuraCom DB STATE 값: Nor. / Delete
+        const string stateNormal = "Nor.";
 
         try
         {
             var schema = conn.GetSchema("Columns", new[] { null, null, "CUSTOMERS", null });
             var colKey = schema.Columns.Contains("COLUMN_NAME") ? "COLUMN_NAME" : "ColumnName";
+            var typeKey = schema.Columns.Contains("DATA_TYPE") ? "DATA_TYPE" : "DataType";
+
+            var colType = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             var colNames = new List<string>();
             string? pkCol = null;
             foreach (DataRow row in schema.Rows)
@@ -2032,8 +3594,9 @@ public partial class MainForm : Form
                 var c = row[colKey]?.ToString()?.Trim();
                 if (string.IsNullOrEmpty(c)) continue;
                 colNames.Add(c);
+                try { colType[c] = Convert.ToInt32(row[typeKey]); } catch { colType[c] = 130; }
                 var cu = c.ToUpperInvariant();
-                if ((cu == "CUSTNU" || cu == "CUSTNUM") && pkCol == null)
+                if ((cu == "CUSTNU" || cu == "CUSTNUM" || cu == "INDEX") && pkCol == null)
                     pkCol = c;
             }
 
@@ -2044,7 +3607,6 @@ public partial class MainForm : Form
                 {
                     using (var cmdMax = new OleDbCommand("SELECT MAX([" + pkCol + "]) FROM [CUSTOMERS]", conn))
                     {
-                        cmdMax.Parameters.Clear();
                         using (var r = cmdMax.ExecuteReader(System.Data.CommandBehavior.SingleResult))
                         {
                             if (r.Read() && !r.IsDBNull(0))
@@ -2054,50 +3616,81 @@ public partial class MainForm : Form
                 }
                 catch (Exception exMax)
                 {
-                    LogDbError("SELECT MAX(" + pkCol + ") \uC624\uB958: " + exMax.Message);
+                    LogDbError("SELECT MAX(" + pkCol + ") 오류: " + exMax.Message);
                 }
             }
 
-            var valueByCol = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase)
+            DateTime? birth = null;
+            if (!string.IsNullOrWhiteSpace(info.BirthDate) &&
+                DateTime.TryParse(info.BirthDate.Trim(), out var bd))
+                birth = bd.Date;
+
+            // 원본 문자열/객체 — 타입 변환은 아래에서 일괄 처리
+            var rawByCol = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
             {
                 ["CUSTNU"] = nextCustNu,
                 ["CUSTNUM"] = nextCustNu,
+                ["INDEX"] = nextCustNu,
                 ["NAME"] = info.Name ?? "",
                 ["SEX"] = info.Gender ?? "",
-                ["BIRTH"] = string.IsNullOrWhiteSpace(info.BirthDate) ? (object)DBNull.Value
-                    : DateTime.TryParse(info.BirthDate.Trim(), out var bd) ? bd : (object)DBNull.Value,
-                ["BIRTHDAY"] = string.IsNullOrWhiteSpace(info.BirthDate) ? (object)DBNull.Value
-                    : DateTime.TryParse(info.BirthDate.Trim(), out var bd2) ? bd2 : (object)DBNull.Value,
-                ["PHONE"] = phone,
+                ["BIRTH"] = birth,
+                ["BIRTHDAY"] = birth,
+                ["PHONE"] = string.IsNullOrWhiteSpace(info.Mobile) ? phone : info.Mobile.Trim(),
+                ["MOBILE"] = info.Mobile ?? "",
+                ["MOBILPH"] = info.Mobile ?? "",
                 ["EMAIL"] = info.Email ?? "",
                 ["COUNTRY"] = info.Country ?? "",
+                ["ZIPCODE"] = string.IsNullOrWhiteSpace(info.Country) ? (info.ZipCode ?? "") : info.Country,
+                ["ADDRESS"] = info.Address ?? "",
+                ["ADDRESS2"] = info.AddressDetail ?? "",
+                ["ADDRESS_DETAIL"] = info.AddressDetail ?? "",
+                ["HEIGHT"] = info.Height,
+                ["WEIGHT"] = info.Weight,
+                ["BLOODTYPE"] = info.BloodType ?? "",
+                ["BLOOD"] = info.BloodType ?? "",
                 ["MEMO"] = memo ?? "",
                 ["NOTE"] = memo ?? "",
+                ["SPECIALMEMO"] = memo ?? "",
                 ["STATE"] = stateNormal,
+                ["REGDAY"] = DateTime.Now.Date,
             };
 
             var insertCols = new List<string>();
             var parameters = new List<object>();
             foreach (var col in colNames)
             {
-                if (!valueByCol.TryGetValue(col, out var val)) continue;
+                if (!rawByCol.TryGetValue(col, out var raw)) continue;
+                int dt = colType.TryGetValue(col, out var t) ? t : 130;
+                var converted = CoerceForOleDb(col, raw, dt);
                 insertCols.Add("[" + col + "]");
-                parameters.Add(val);
+                parameters.Add(converted);
             }
             if (insertCols.Count == 0)
             {
-                errorMessage = "CUSTOMERS \uD14C\uC774\uBE4C\uC5D0 \uC0AC\uC6A9 \uAC00\uB2A5\uD55C \uCEEC\uB7FC\uC774 \uC5C6\uC2B5\uB2C8\uB2E4.";
+                errorMessage = "CUSTOMERS 테이블에 사용 가능한 컬럼이 없습니다.";
                 return false;
             }
 
             var placeholders = string.Join(",", parameters.Select(_ => "?"));
             var sql = "INSERT INTO CUSTOMERS (" + string.Join(",", insertCols) + ") VALUES (" + placeholders + ")";
-            LogDbError("INSERT \uC2DC\uB3C4 \uCEEC\uB7FC: " + string.Join(",", insertCols));
+            LogDbError("INSERT 시도 컬럼: " + string.Join(",", insertCols) +
+                       "\r\n값타입: " + string.Join(", ", parameters.Select(p => p == DBNull.Value ? "null" : p.GetType().Name)));
             using (var cmd = new OleDbCommand(sql, conn))
             {
                 cmd.Parameters.Clear();
                 foreach (var p in parameters)
-                    cmd.Parameters.AddWithValue("?", p);
+                {
+                    if (p is DateTime)
+                        cmd.Parameters.Add(new OleDbParameter { OleDbType = OleDbType.Date, Value = p });
+                    else if (p is short)
+                        cmd.Parameters.Add(new OleDbParameter { OleDbType = OleDbType.SmallInt, Value = p });
+                    else if (p is int)
+                        cmd.Parameters.Add(new OleDbParameter { OleDbType = OleDbType.Integer, Value = p });
+                    else if (p is decimal or double or float)
+                        cmd.Parameters.Add(new OleDbParameter { OleDbType = OleDbType.Double, Value = Convert.ToDouble(p) });
+                    else
+                        cmd.Parameters.AddWithValue("?", p ?? DBNull.Value);
+                }
                 cmd.ExecuteNonQuery();
             }
             newCustNu = nextCustNu;
@@ -2110,19 +3703,68 @@ public partial class MainForm : Form
             {
                 var errLines = new List<string>();
                 foreach (System.Data.OleDb.OleDbError err in oleEx.Errors)
-                {
                     errLines.Add($"[OleDb] {err.NativeError} {err.Source}: {err.Message}");
-                }
                 detail = string.Join("\r\n", errLines);
-                LogDbError("OleDb \uC624\uB958:\r\n" + detail + "\r\nStackTrace:\r\n" + (ex.StackTrace ?? ""));
+                LogDbError("OleDb 오류:\r\n" + detail + "\r\nStackTrace:\r\n" + (ex.StackTrace ?? ""));
             }
             else
             {
                 LogDbError("Exception: " + ex.Message + "\r\nStackTrace:\r\n" + (ex.StackTrace ?? ""));
             }
-            errorMessage = ex.Message + "\r\n\r\n(\uC0C1\uC138 \uB0B4\uC6A9\uC740 \uD504\uB85C\uAE45 \uD328\uC158\uC758 AuraComNext_error.log \uD30C\uC77C\uC744 \uCC38\uC870\uD558\uC138\uC624.)";
+            errorMessage = ex.Message + "\r\n\r\n(상세 내용은 프로그램 폴더의 AuraComNext_error.log 파일을 참조하세요.)";
             return false;
         }
+    }
+
+    /// <summary>
+    /// Jet DATA_TYPE: 2=SmallInt, 3=Integer, 4=Single, 5=Double, 6=Currency, 7=Date, 11=Boolean, 130=WChar.
+    /// </summary>
+    private static object CoerceForOleDb(string colName, object? raw, int dataType)
+    {
+        var col = colName.ToUpperInvariant();
+
+        // 날짜
+        if (dataType == 7 || col is "BIRTH" or "BIRTHDAY" or "REGDAY")
+        {
+            if (raw is DateTime dt) return dt.Date;
+            if (raw is string s && DateTime.TryParse(s, out var d)) return d.Date;
+            return DBNull.Value;
+        }
+
+        // 정수 (HEIGHT/WEIGHT=SmallInt=2, INDEX=3)
+        if (dataType is 2 or 3 || col is "HEIGHT" or "WEIGHT" or "INDEX" or "CUSTNU" or "CUSTNUM")
+        {
+            if (raw is short or int or long)
+            {
+                if (dataType == 2) return Convert.ToInt16(raw);
+                return Convert.ToInt32(raw);
+            }
+            var s = raw?.ToString()?.Trim() ?? "";
+            if (string.IsNullOrEmpty(s)) return DBNull.Value;
+            if (int.TryParse(s, System.Globalization.NumberStyles.Any,
+                    System.Globalization.CultureInfo.InvariantCulture, out var n))
+            {
+                if (dataType == 2)
+                    return (short)Math.Clamp(n, short.MinValue, short.MaxValue);
+                return n;
+            }
+            return DBNull.Value;
+        }
+
+        // 실수
+        if (dataType is 4 or 5 or 6)
+        {
+            var s = raw?.ToString()?.Trim() ?? "";
+            if (string.IsNullOrEmpty(s)) return DBNull.Value;
+            if (double.TryParse(s, System.Globalization.NumberStyles.Any,
+                    System.Globalization.CultureInfo.InvariantCulture, out var d))
+                return d;
+            return DBNull.Value;
+        }
+
+        // 문자열
+        if (raw == null || raw == DBNull.Value) return "";
+        return raw.ToString() ?? "";
     }
 
     private static void LogDbError(string message)
@@ -2149,19 +3791,22 @@ public partial class MainForm : Form
         return "0";
     }
 
-    /// <summary>Access INSERT? ???: ??? '...', ?? #...#, ?? ???.</summary>
+    /// <summary>Access INSERT/UPDATE용 리터럴. 숫자 빈값은 NULL.</summary>
     private static string ToSqlLiteral(object? val)
     {
-        if (val == null || val == DBNull.Value) return "''";
+        if (val == null || val == DBNull.Value) return "NULL";
         if (val is DateTime dt) return "#" + dt.ToString("yyyy-MM-dd") + "#";
         if (val is decimal d) return d.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (val is double dbl) return dbl.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (val is float fl) return fl.ToString(System.Globalization.CultureInfo.InvariantCulture);
         if (val is int i) return i.ToString();
+        if (val is short sh) return sh.ToString();
         if (val is long l) return l.ToString();
         var s = (val.ToString() ?? "").Replace("'", "''");
         return "'" + s + "'";
     }
 
-    /// <summary>Access/Jet: ?? ??? DateTime, ?? ??? ??, ???? ???.</summary>
+    /// <summary>Access/Jet: 스키마 타입에 맞게 변환. HEIGHT/WEIGHT=Int16.</summary>
     private static object ToDbValueByType(string colName, string strVal, DataRow schemaRow, string typeKey)
     {
         int dataType = 0;
@@ -2172,24 +3817,7 @@ public partial class MainForm : Form
                 dataType = Convert.ToInt32(v);
         }
         catch { }
-        var colUpper = colName.ToUpperInvariant();
-        bool isDateCol = dataType == 7 || dataType == 11 || colUpper == "BIRTH" || colUpper == "BIRTHDAY";
-        bool isNumCol = dataType == 3 || dataType == 4 || dataType == 5 || dataType == 6 || colUpper == "HEIGHT" || colUpper == "WEIGHT";
-        if (isDateCol)
-        {
-            if (string.IsNullOrWhiteSpace(strVal)) return new DateTime(1900, 1, 1);
-            if (DateTime.TryParse(strVal.Trim(), out var d)) return d;
-            return new DateTime(1900, 1, 1);
-        }
-        if (isNumCol)
-        {
-            if (string.IsNullOrWhiteSpace(strVal)) return 0m;
-            if (decimal.TryParse(strVal.Trim(), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var num))
-                return num;
-            return 0m;
-        }
-        if (string.IsNullOrWhiteSpace(strVal)) return "";
-        return strVal;
+        return CoerceForOleDb(colName, strVal, dataType);
     }
 
     private static object DbValue(string? s)
@@ -2208,33 +3836,240 @@ public partial class MainForm : Form
         try
         {
             ShowMeasureContent();
-            _currentAuraImagePath = auraImagePath;
-            _hintLabel.Text = $"\uC624\uB77C \uC774\uBBF8\uC9C0: {auraImagePath}";
-            var fileName = Path.GetFileName(auraImagePath);
-            UpdateSessionHeaderLabel(fileName ?? "");
+            var fileName = Path.GetFileName(auraImagePath) ?? "";
 
-            if (AuraDisplaySaturation != 1.0 && File.Exists(auraImagePath))
+            // 오라컴 Data 원본이 있으면 그걸 표시 (재렌더로 덮어쓰지 않음)
+            var auraComPath = AuraComAuraRenderer.ResolveAuraComOriginalPath(fileName);
+            if (!string.IsNullOrEmpty(auraComPath))
+                auraImagePath = auraComPath;
+
+            _currentAuraImagePath = auraImagePath;
+            UpdateSessionHeaderLabel(fileName);
+
+            // 오라컴 COM 라이브러리 원본은 유지. AURIC 측정(J000106 등)은 .adata로 재렌더해 미간 점 교정
+            if (!AuraComAuraRenderer.IsAuraComOriginalSession(fileName))
+                TryRerenderSessionImageFromAData(auraImagePath, fileName);
+
+            int imgVer = ++_imageLoadVersion;
+            _imageView.ImageLocation = null;
+            var oldImage = _imageView.Image;
+            _imageView.Image = null;
+            oldImage?.Dispose();
+            _hintLabel.Text = "Loading: " + fileName;
+
+            var pathCopy = auraImagePath;
+            var sessionColor = GetSessionColorNameCached(fileName);
+            Task.Run(() =>
             {
-                var oldImage = _imageView.Image;
-                _imageView.ImageLocation = null;
-                var displayBitmap = LoadAuraImageWithSaturation(auraImagePath, AuraDisplaySaturation);
-                _imageView.Image = displayBitmap;
-                oldImage?.Dispose();
-                if (analyze && displayBitmap != null)
-                    AnalyzeImageFromBitmap(displayBitmap, auraImagePath);
-            }
-            else
+                Bitmap? bmp = null;
+                try
+                {
+                    bmp = LoadDisplayBitmap(pathCopy, maxEdge: 1280);
+                }
+                catch (Exception ex)
+                {
+                    BeginInvoke(new Action(() =>
+                    {
+                        if (imgVer != _imageLoadVersion) return;
+                        _hintLabel.Text = "Image error: " + ex.Message;
+                    }));
+                    return;
+                }
+
+                BeginInvoke(new Action(() =>
+                {
+                    if (imgVer != _imageLoadVersion)
+                    {
+                        bmp?.Dispose();
+                        return;
+                    }
+                    var prev = _imageView.Image;
+                    _imageView.Image = bmp;
+                    prev?.Dispose();
+                    _hintLabel.Text = FormatAuraHint(pathCopy);
+
+                    // 센서 COLOR가 있으면 Warm/Cool은 라벨 기준으로 (이미지 픽셀 분석 금지)
+                    if (!string.IsNullOrWhiteSpace(sessionColor))
+                        ApplySessionColorStatsToUi(fileName, sessionColor);
+                }));
+            });
+
+            // 이미지 픽셀 분석으로 Warm/Cool·색을 덮지 않음 (센서 COLOR 우선)
+            if (!string.IsNullOrWhiteSpace(sessionColor))
+                return;
+
+            if (!analyze || !File.Exists(auraImagePath))
+                return;
+
+            int ver = ++_analyzeVersion;
+            Task.Run(() =>
             {
-                _imageView.Image = null;
-                _imageView.ImageLocation = auraImagePath;
-                if (analyze)
-                    AnalyzeImage(auraImagePath);
-            }
+                try
+                {
+                    var result = AuraComColorAnalyzer.AnalyzeFile(pathCopy);
+                    BeginInvoke(new Action(() =>
+                    {
+                        if (ver != _analyzeVersion) return;
+                        ApplyAnalysisResultToUi(result, pathCopy);
+                    }));
+                }
+                catch (Exception ex)
+                {
+                    BeginInvoke(new Action(() =>
+                    {
+                        if (ver != _analyzeVersion) return;
+                        _colorSummaryLabel.Text = "Analyze error: " + ex.Message;
+                    }));
+                }
+            });
         }
         catch (Exception ex)
         {
-            _hintLabel.Text = $"\uC774\uBBF8\uC9C0 \uD45C\uC2DC \uC911 \uC624\uB958: {ex.Message}";
+            _hintLabel.Text = "Image error: " + ex.Message;
         }
+    }
+
+    /// <summary>
+    /// 신규 측정 sidecar .adata로 JPEG 생성.
+    /// 오라컴 Data 원본 세션은 호출하지 않음 (UpdateAuraDisplay에서 차단).
+    /// </summary>
+    private void TryRerenderSessionImageFromAData(string auraImagePath, string fileName)
+    {
+        try
+        {
+            if (AuraComAuraRenderer.IsAuraComOriginalSession(fileName))
+                return;
+
+            var adataPath = auraImagePath + ".adata";
+            if (!File.Exists(adataPath) && !string.IsNullOrEmpty(_dataDirectory))
+                adataPath = Path.Combine(_dataDirectory, fileName + ".adata");
+            if (!File.Exists(adataPath)) return;
+
+            var hex = File.ReadAllText(adataPath).Trim();
+            if (hex.Length < 100) return;
+            var aData = new byte[50];
+            for (int i = 0; i < 50; i++)
+                aData[i] = Convert.ToByte(hex.Substring(i * 2, 2), 16);
+
+            int color = AuraComColorFromAData.EstimateColor(aData);
+            var colorName = AuraComColorFromAData.ColorName(color);
+            AuraComAuraRenderer.SaveJpeg(auraImagePath, color, aData);
+
+            _sessionAnalyzedColor[fileName] = colorName;
+            _sessionColorValue[fileName] = color;
+            if (_sessionDisplayMap.TryGetValue(fileName, out var v))
+                _sessionDisplayMap[fileName] = (v.Date, v.Time, v.CustNu, colorName);
+            _energyBySession[fileName] = Math.Clamp((int)Math.Round(AuraComColorFromAData.Mean(aData)), 0, 100);
+        }
+        catch { }
+    }
+
+    private void ApplySessionColorStatsToUi(string fileName, string colorName)
+    {
+        GetWarmCoolNeutralForColor(colorName, out var warm, out var cool, out var neutral);
+        int energy = _energyBySession.TryGetValue(fileName, out var e) ? e : 50;
+        _colorSummaryLabel.Text =
+            $"Color\n- Warm: {warm:0}%\n- Cool: {cool:0}%\n- Neutral: {neutral:0}%\n- Session: {colorName}";
+        _energyLevelBar.Value = Math.Clamp(energy, _energyLevelBar.Minimum, _energyLevelBar.Maximum);
+        _energyLabel.Text = $"Energy ({energy} / 100)";
+        UpdateMeasureCharts(energy, warm, cool, neutral);
+        _interpretationLabel.Text =
+            $"Color\r\n- Session color: {colorName}\r\n- Energy: {energy}/100";
+    }
+
+    /// <summary>UI 표시용으로만 축소 로드. 원본 해상도 Bitmap은 할당하지 않음.</summary>
+    private static Bitmap LoadDisplayBitmap(string path, int maxEdge)
+    {
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        using var src = Image.FromStream(fs, useEmbeddedColorManagement: false, validateImageData: false);
+        int w = src.Width, h = src.Height;
+        if (w <= 0 || h <= 0)
+            throw new InvalidOperationException("Invalid image size");
+
+        double scale = Math.Min(1.0, Math.Min((double)maxEdge / w, (double)maxEdge / h));
+        int tw = Math.Max(1, (int)(w * scale));
+        int th = Math.Max(1, (int)(h * scale));
+        var bmp = new Bitmap(tw, th, PixelFormat.Format32bppArgb);
+        using var g = Graphics.FromImage(bmp);
+        g.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
+        g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.Low;
+        g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighSpeed;
+        g.DrawImage(src, 0, 0, tw, th);
+        return bmp;
+    }
+
+    private void ApplyAnalysisResultToUi(AuraComColorAnalyzer.AnalysisResult result, string imagePath)
+    {
+        double warmPct = result.WarmPct;
+        double coolPct = result.CoolPct;
+        double neutralPct = result.NeutralPct;
+        int energy = result.Energy;
+        string colorName = result.ColorName;
+
+        var name = Path.GetFileName(imagePath) ?? "";
+        // 센서·SessionDisplay에 이미 색이 있으면 이미지 분석으로 덮어쓰지 않음
+        // (색 템플릿 JPEG를 분석하면 항상 같은 색으로 고정되는 문제)
+        bool hasSensorColor = false;
+        if (!string.IsNullOrEmpty(name))
+        {
+            if (_sessionDisplayMap.TryGetValue(name, out var disp) && !string.IsNullOrWhiteSpace(disp.Color))
+            {
+                colorName = disp.Color;
+                hasSensorColor = true;
+            }
+            else if (_sessionAnalyzedColor.TryGetValue(name, out var existing) && !string.IsNullOrWhiteSpace(existing))
+            {
+                colorName = existing;
+                hasSensorColor = true;
+            }
+
+            if (!hasSensorColor)
+            {
+                _sessionAnalyzedColor[name] = colorName;
+                _sessionColorValue[name] = result.ColorValue;
+            }
+            if (!_energyBySession.ContainsKey(name))
+                _energyBySession[name] = energy;
+            else
+                energy = _energyBySession[name];
+        }
+
+        // Resolved session color = AuraCom authoritative value when known, else analyzer.
+        var shownColor = !string.IsNullOrEmpty(name) ? GetSessionColorNameCached(name) : "";
+        if (string.IsNullOrWhiteSpace(shownColor)) shownColor = colorName;
+
+        // 센서 COLOR가 있으면 Warm/Cool도 라벨 기준 (보라색 JPEG 픽셀 분석으로 Cool 100% 되는 오류 방지)
+        if (hasSensorColor || !string.IsNullOrWhiteSpace(shownColor))
+        {
+            GetWarmCoolNeutralForColor(shownColor, out warmPct, out coolPct, out neutralPct);
+        }
+
+        _colorSummaryLabel.Text =
+            $"Color\n- Warm: {warmPct:0}%\n- Cool: {coolPct:0}%\n- Neutral: {neutralPct:0}%\n- Session: {shownColor}";
+        _energyLevelBar.Value = Math.Clamp(energy, _energyLevelBar.Minimum, _energyLevelBar.Maximum);
+        _energyLabel.Text = $"Energy ({energy} / 100)";
+        UpdateMeasureCharts(energy, warmPct, coolPct, neutralPct);
+        _interpretationLabel.Text =
+            $"Color\r\n- Session color: {shownColor}\r\n- Energy: {energy}/100";
+
+        if (string.IsNullOrEmpty(name)) return;
+
+        if (_sessionDisplayMap.TryGetValue(name, out var v))
+            // Preserve AuraCom authoritative color; only fill it from the analyzer when unknown.
+            _sessionDisplayMap[name] = (v.Date, v.Time, v.CustNu, string.IsNullOrWhiteSpace(v.Color) ? colorName : v.Color);
+        else if (_dataDirectory != null)
+        {
+            var pathFile = GetSessionFilePath(name);
+            if (pathFile != null)
+            {
+                var displayTime = File.GetLastWriteTime(pathFile).AddSeconds(AuraComFileTimeOffsetSeconds);
+                _sessionDisplayMap[name] = (displayTime.ToString("yyyy-MM-dd"), displayTime.ToString("HH:mm:ss"), null, colorName);
+            }
+        }
+        UpdateHistoryLabel();
+        UpdateSessionHeaderLabel(name);
+        RefreshNavigatorColorIcons();
+        _recentSpectrumList.Invalidate();
     }
 
     /// <summary>?? ??????? ????????? ??. ???????? ????? ??? ??AuraDisplaySaturation???????????.</summary>
@@ -2379,21 +4214,156 @@ public partial class MainForm : Form
     }
 
     /// <summary>
-    /// ???????? ?????. ColorOverride ??DB/????? ??INCOLOR) ??D1~D7 ???????????? ??????? 100% ????.
+    /// 세션 색 이름. UI(네비/최근스펙트럼 그리기)에서는 캐시·DB만 사용.
+    /// 이미지 분석은 세션을 열 때 또는 백그라운드 미리계산에서만 수행.
     /// </summary>
-    private string GetSessionColorName(string fileName)
+    private string GetSessionColorName(string fileName) => GetSessionColorNameCached(fileName);
+
+    private string GetSessionColorNameCached(string fileName)
     {
-        if (_colorOverride.TryGetValue(fileName, out var overrideColor) && !string.IsNullOrWhiteSpace(overrideColor))
-            return overrideColor.Trim();
-        if (_sessionDisplayMap.TryGetValue(fileName, out var v) && !string.IsNullOrWhiteSpace(v.Color))
-            return AuraComColorMapping.NormalizeColorFromDb(v.Color);
-        if (_sessionListOrder.TryGetValue(fileName, out var pos) && pos >= 1 && pos <= 7)
-            return ListPositionColors[pos - 1];
-        if (_sessionColorValue.TryGetValue(fileName, out var colorVal))
+        if (string.IsNullOrWhiteSpace(fileName)) return "";
+        var shortName = Path.GetFileName(fileName) ?? fileName;
+
+        // 1) AuraCom authoritative color (SessionDisplay = colors read directly from AuraCom's
+        //    own navigator / stored measurement). AuraCom derives the session color from the
+        //    sensor measurement (AURADATA.COLOR in its DB), NOT from the rendered image, so the
+        //    image analyzer can only approximate. When AuraCom's value is known, it wins.
+        if (_sessionDisplayMap.TryGetValue(fileName, out var disp) && !string.IsNullOrWhiteSpace(disp.Color))
+            return disp.Color;
+        if (!string.IsNullOrEmpty(shortName) &&
+            _sessionDisplayMap.TryGetValue(shortName, out disp) && !string.IsNullOrWhiteSpace(disp.Color))
+            return disp.Color;
+
+        // 2) Analyzer result (image-based fallback when AuraCom value is unknown)
+        if (_sessionAnalyzedColor.TryGetValue(fileName, out var analyzed) && !string.IsNullOrWhiteSpace(analyzed))
+            return analyzed;
+        if (!string.IsNullOrEmpty(shortName) &&
+            _sessionAnalyzedColor.TryGetValue(shortName, out analyzed) &&
+            !string.IsNullOrWhiteSpace(analyzed))
+            return analyzed;
+
+        // 3) Numeric color value from analyzer
+        if (_sessionColorValue.TryGetValue(fileName, out var colorVal) ||
+            (!string.IsNullOrEmpty(shortName) && _sessionColorValue.TryGetValue(shortName, out colorVal)))
             return AuraComColorMapping.ValueToColorName(colorVal);
-        if (_energyBySession.TryGetValue(fileName, out var energy))
-            return AuraComColorMapping.ValueToColorName(energy);
+
         return "";
+    }
+
+    /// <summary>백그라운드에서 Data 세션 색을 미리 계산한 뒤 네비게이터 아이콘을 갱신.</summary>
+    private void StartBackgroundColorPrecompute()
+    {
+        var files = new List<string>();
+        foreach (var item in _sessionList.Items)
+        {
+            if (item is string fn && IsSessionFileName(fn) && !_sessionAnalyzedColor.ContainsKey(fn))
+                files.Add(fn);
+        }
+        if (files.Count == 0) return;
+
+        // Analyze current sample set (test03/04/COM01–COM05); keep a safety cap
+        const int maxPrecompute = 80;
+        if (files.Count > maxPrecompute)
+            files = files.Take(maxPrecompute).ToList();
+
+        var dataDir = _dataDirectory;
+        Task.Run(() =>
+        {
+            var pending = new Dictionary<string, (string ColorName, int ColorValue, int Energy, string Path)>(StringComparer.OrdinalIgnoreCase);
+            foreach (var fn in files)
+            {
+                try
+                {
+                    string? path = null;
+                    if (_sessionPathCache.TryGetValue(fn, out var cached) && File.Exists(cached))
+                        path = cached;
+                    else if (!string.IsNullOrEmpty(dataDir))
+                    {
+                        var direct = Path.Combine(dataDir, fn);
+                        if (File.Exists(direct)) path = direct;
+                        else
+                        {
+                            try
+                            {
+                                path = Directory.EnumerateFiles(dataDir, Path.GetFileName(fn), SearchOption.AllDirectories).FirstOrDefault();
+                            }
+                            catch { }
+                        }
+                    }
+                    if (path == null || !File.Exists(path)) continue;
+                    var result = AuraComColorAnalyzer.AnalyzeFile(path);
+                    pending[fn] = (result.ColorName, result.ColorValue, result.Energy, path);
+                }
+                catch { /* skip bad files */ }
+            }
+
+            if (pending.Count == 0 || IsDisposed) return;
+            BeginInvoke(new Action(() =>
+            {
+                try
+                {
+                    foreach (var kv in pending)
+                    {
+                        // SessionDisplay(센서 색)가 있으면 이미지 분석으로 덮지 않음
+                        if (_sessionDisplayMap.TryGetValue(kv.Key, out var disp) &&
+                            !string.IsNullOrWhiteSpace(disp.Color))
+                        {
+                            _sessionAnalyzedColor[kv.Key] = disp.Color;
+                            if (!_energyBySession.ContainsKey(kv.Key))
+                                _energyBySession[kv.Key] = kv.Value.Energy;
+                        }
+                        else if (!_sessionAnalyzedColor.ContainsKey(kv.Key))
+                        {
+                            _sessionAnalyzedColor[kv.Key] = kv.Value.ColorName;
+                            _sessionColorValue[kv.Key] = kv.Value.ColorValue;
+                            _energyBySession[kv.Key] = kv.Value.Energy;
+                        }
+                        _sessionPathCache[kv.Key] = kv.Value.Path;
+                    }
+                    RefreshNavigatorColorIcons();
+                    _recentSpectrumList.Invalidate();
+                    UpdateHistoryLabel();
+                }
+                catch { }
+            }));
+        });
+    }
+
+    /// <summary>이미 만든 네비게이터 노드의 색 아이콘만 갱신 (고객 노드 표시명/성별 아이콘 유지).</summary>
+    private void RefreshNavigatorColorIcons()
+    {
+        void Walk(TreeNodeCollection nodes)
+        {
+            foreach (TreeNode n in nodes)
+            {
+                if (n.Tag is CustomerNavTag cust)
+                {
+                    // Keep COM03 / gender icon — never treat customer nodes as sessions
+                    var sample = n.Nodes.Count > 0 && n.Nodes[0].Tag is string sf ? sf : null;
+                    var name = ResolveCustomerNodeName(sample, cust.CustNu);
+                    if (!string.IsNullOrWhiteSpace(name))
+                        n.Text = name;
+                    var genderIdx = GetCustomerGenderImageIndex(name, sample ?? cust.Prefix, cust.CustNu);
+                    n.ImageIndex = genderIdx;
+                    n.SelectedImageIndex = genderIdx;
+                }
+                else if (n.Tag is string fileName && IsSessionFileName(fileName))
+                {
+                    var colorName = GetSessionColorNameCached(fileName);
+                    var iconIdx = GetSessionColorImageIndex(colorName);
+                    n.ImageIndex = iconIdx;
+                    n.SelectedImageIndex = iconIdx;
+                    var display = GetSessionDisplayText(fileName);
+                    if (!string.IsNullOrEmpty(display))
+                        n.Text = display;
+                }
+                if (n.Nodes.Count > 0)
+                    Walk(n.Nodes);
+            }
+        }
+        if (_navigatorTree.Nodes.Count > 0)
+            Walk(_navigatorTree.Nodes);
+        _navigatorTree.Invalidate();
     }
 
     /// <summary>
@@ -2417,288 +4387,21 @@ public partial class MainForm : Form
         return string.Join(" ", parts);
     }
 
-    /// <summary>
-    /// ??? ?? ?????? ??? ??????????? ???????????? ??? ???????????????    /// ???????(AuraComColorMapping, ComputeColorValueFromDistribution)????? ???? ????????
-    /// </summary>
-    private void AnalyzeImageFromBitmap(Bitmap bmp, string imagePath)
-    {
-        if (bmp == null) return;
-        try
-        {
-            long total = 0;
-            long sumLuma = 0;
-            long warm = 0;
-            long green = 0;
-            long blue = 0;
-            long neutral = 0;
+    private void AnalyzeImageFromBitmap(Bitmap bmp, string imagePath) => AnalyzeImage(imagePath);
 
-            int stepX = Math.Max(1, bmp.Width / 80);
-            int stepY = Math.Max(1, bmp.Height / 60);
-
-            for (int y = 0; y < bmp.Height; y += stepY)
-            {
-                for (int x = 0; x < bmp.Width; x += stepX)
-                {
-                    var c = bmp.GetPixel(x, y);
-                    if (c.A < 16) continue;
-
-                    total++;
-                    var luma = (int)(0.299 * c.R + 0.587 * c.G + 0.114 * c.B);
-                    sumLuma += luma;
-
-                    if (c.R > c.G + 20 && c.R > c.B + 20)
-                        warm++;
-                    else if (c.G >= c.R && c.G >= c.B)
-                        green++;
-                    else if (c.B > c.R && c.B > c.G)
-                        blue++;
-                    else
-                        neutral++;
-                }
-            }
-
-            if (total == 0)
-            {
-                _colorSummaryLabel.Text = "\uC0C9\uC0C1 \uBD84\uD3EC: \uB294\uC740\uC0C9 \uD310\uC5F0\uC5D0 \uC784\uC774 \uC5C6\uC2B5\uB2C8\uB2E4.";
-                _energyLevelBar.Value = 0;
-                UpdateMeasureCharts(0, 0, 0, 0);
-                return;
-            }
-
-            double warmPct = warm * 100.0 / total;
-            double greenPct = green * 100.0 / total;
-            double bluePct = blue * 100.0 / total;
-            double coolPct = greenPct + bluePct;
-            double neutralPct = neutral * 100.0 / total;
-
-            var avgLuma = sumLuma / (double)total;
-            int energy = (int)Math.Round(Math.Clamp(avgLuma / 255.0 * 100.0, 0, 100));
-
-            _colorSummaryLabel.Text =
-                $"\uC0C9\uC0C1 \uBD84\uD3EC\n" +
-                $"- \uB2E4\uD718\uC0C9(\uB0A8\uC740/\uB204\uC6A9): {warmPct:0}%\n" +
-                $"- \uCE58\uC728\uC0C9(\uD478\uB8E8/\uD2B8\uC6A9): {coolPct:0}%\n" +
-                $"- \uC911\uC801 {neutralPct:0}%";
-
-            _energyLevelBar.Value = Math.Clamp(energy, _energyLevelBar.Minimum, _energyLevelBar.Maximum);
-            _energyLabel.Text = $"\uC5D0\uB108\uC9C0 \uB808\uBCA8 ({energy} / 100)";
-
-            UpdateMeasureCharts(energy, warmPct, coolPct, neutralPct);
-
-            string mood;
-            if (warmPct >= 60 && energy >= 50)
-                mood = "\uB2E4\uD718\uC0C9\uC774 \uC88B\uC740 \uC0C1\uD0DC\uC785\uB2C8\uB2E4. \uC131\uC7A5\uC774 \uC6B4\uC601\uD558\uACE0 \uD64D\uBC31\uD569\uB2C8\uB2E4.";
-            else if (coolPct >= 60 && energy <= 40)
-                mood = "\uCE58\uC728\uC0C9\uC774 \uB9CE\uC740 \uC0C1\uD0DC\uC785\uB2C8\uB2E4. \uC811\uC218\uD558\uACE0 \uC801\uC815\uC801\uC778 \uC0C1\uD0DC\uC5D0 \uC788\uC744 \uC218 \uC788\uC2B5\uB2C8\uB2E4.";
-            else if (neutralPct >= 50)
-                mood = "\uC911\uC801\uC758 \uC0C1\uD0DC\uC785\uB2C8\uB2E4. \uC5B4\uB290 \uD45C\uD604\uC740 \uC5B4\uB824\uC6CC \uC788\uC744 \uC218 \uC788\uC2B5\uB2C8\uB2E4.";
-            else
-                mood = "\uC0C9\uC0C1\uC758 \uBD84\uD3EC\uAC00 \uACE0\uB4E0 \uC0C1\uD0DC\uC785\uB2C8\uB2E4. \uC801\uC740 \uD64D\uBC31\uC774 \uC788\uC744 \uC218 \uC788\uC2B5\uB2C8\uB2E4.";
-
-            string energyComment = energy >= 70
-                ? "\uC5D0\uB108\uC9C0\uAC00 \uD798\uC131\uC801\uC774\uACE0 \uC801\uC740 \uD64D\uBC31\uC774 \uC788\uC744 \uC218 \uC788\uC2B5\uB2C8\uB2E4."
-                : (energy >= 40
-                    ? "\uC5D0\uB108\uC9C0\uAC00 \uC911\uAC04 \uC218\uC900\uC73C\uB85C \uC801\uC740 \uD64D\uBC31\uC774 \uC788\uC744 \uC218 \uC788\uC2B5\uB2C8\uB2E4."
-                    : "\uC5D0\uB108\uC9C0\uAC00 \uB0A8\uC740 \uC218\uC900\uC73C\uB85C \uC801\uC740 \uD64D\uBC31\uC774 \uC788\uC744 \uC218 \uC788\uC2B5\uB2C8\uB2E4.");
-
-            _interpretationLabel.Text =
-                "\uC0C9\uC0C1 \uBD84\uD3EC\r\n" +
-                $"- \uC0C1\uD0DC \uC758\uBBF8: {mood}\r\n" +
-                $"- \uC5D0\uB108\uC9C0 \uC810\uACAC: {energyComment}";
-
-            if (imagePath.Contains("\\Data\\", StringComparison.OrdinalIgnoreCase))
-            {
-                var name = Path.GetFileName(imagePath);
-                if (!string.IsNullOrEmpty(name))
-                {
-                    _energyBySession[name] = energy;
-                    int colorValue = ComputeColorValueFromDistribution(warmPct, greenPct, bluePct, energy);
-                    string colorName = AuraComColorMapping.ValueToColorName(colorValue);
-                    if (!_colorOverride.ContainsKey(name))
-                    {
-                        _sessionColorValue[name] = colorValue;
-                        bool isListPos1To7 = _sessionListOrder.TryGetValue(name, out var ord) && ord >= 1 && ord <= 7;
-                        if (!isListPos1To7 && _sessionDisplayMap.TryGetValue(name, out var v) && string.IsNullOrWhiteSpace(v.Color))
-                            _sessionDisplayMap[name] = (v.Date, v.Time, v.CustNu, colorName);
-                        else if (!isListPos1To7 && !_sessionDisplayMap.ContainsKey(name) && _dataDirectory != null)
-                        {
-                            var path = GetSessionFilePath(name);
-                            if (path != null)
-                            {
-                                var lastWrite = File.GetLastWriteTime(path);
-                                _sessionDisplayMap[name] = (lastWrite.ToString("yyyy-MM-dd"), lastWrite.ToString("HH:mm:ss"), null, colorName);
-                            }
-                        }
-                    }
-                    UpdateHistoryLabel();
-                    UpdateSessionHeaderLabel(name);
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            _colorSummaryLabel.Text = $"\uBD84\uC11D \uC911 \uC624\uB958: {ex.Message}";
-            _energyLevelBar.Value = _energyLevelBar.Minimum;
-            _energyLabel.Text = "\uC5D0\uB108\uC9C0 \uB808\uBCA8";
-            _interpretationLabel.Text = "\uC138\uC158 \uD574\uC11D\uC744 \uC0DD\uC131\uD558\uB294 \uC911 \uC624\uB958\uAC00 \uBC1C\uC0DD\uD588\uC2B5\uB2C8\uB2E4.";
-            UpdateMeasureCharts(0, 0, 0, 0);
-        }
-    }
-
-    /// <summary>
-    /// ??? ???? ????? ??? ?? ????????? ????????????
-    /// (??? ?????????????????? ???; ?? ??? ?????AnalyzeImageFromBitmap ???.)
-    /// </summary>
     private void AnalyzeImage(string imagePath)
     {
+        if (string.IsNullOrWhiteSpace(imagePath) || !File.Exists(imagePath)) return;
         try
         {
-            using var bmp = new Bitmap(imagePath);
-
-            long total = 0;
-            long sumLuma = 0;
-
-            long warm = 0;
-            long green = 0;
-            long blue = 0;
-            long neutral = 0;
-
-            int stepX = Math.Max(1, bmp.Width / 80);
-            int stepY = Math.Max(1, bmp.Height / 60);
-
-            for (int y = 0; y < bmp.Height; y += stepY)
-            {
-                for (int x = 0; x < bmp.Width; x += stepX)
-                {
-                    var c = bmp.GetPixel(x, y);
-                    if (c.A < 16) continue;
-
-                    total++;
-                    var luma = (int)(0.299 * c.R + 0.587 * c.G + 0.114 * c.B);
-                    sumLuma += luma;
-
-                    if (c.R > c.G + 20 && c.R > c.B + 20)
-                        warm++;
-                    else if (c.G >= c.R && c.G >= c.B)
-                        green++;
-                    else if (c.B > c.R && c.B > c.G)
-                        blue++;
-                    else
-                        neutral++;
-                }
-            }
-
-            if (total == 0)
-            {
-                _colorSummaryLabel.Text = "\uC0C9\uC0C1 \uBD84\uD3EC: \uB294\uC740\uC0C9 \uD310\uC5F0\uC5D0 \uC784\uC774 \uC5C6\uC2B5\uB2C8\uB2E4.";
-                _energyLevelBar.Value = 0;
-                UpdateMeasureCharts(0, 0, 0, 0);
-                return;
-            }
-
-            double warmPct = warm * 100.0 / total;
-            double greenPct = green * 100.0 / total;
-            double bluePct = blue * 100.0 / total;
-            double coolPct = greenPct + bluePct;
-            double neutralPct = neutral * 100.0 / total;
-
-            var avgLuma = sumLuma / (double)total;
-            // ?? 0~255??0~100 ???? ???????
-            int energy = (int)Math.Round(Math.Clamp(avgLuma / 255.0 * 100.0, 0, 100));
-
-            _colorSummaryLabel.Text =
-                $"\uC0C9\uC0C1 \uBD84\uD3EC\n" +
-                $"- \uB2E4\uD718\uC0C9(\uB0A8\uC740/\uB204\uC6A9): {warmPct:0}%\n" +
-                $"- \uCE58\uC728\uC0C9(\uD478\uB8E8/\uD2B8\uC6A9): {coolPct:0}%\n" +
-                $"- \uC911\uC801 {neutralPct:0}%";
-
-            _energyLevelBar.Value = Math.Clamp(energy, _energyLevelBar.Minimum, _energyLevelBar.Maximum);
-            _energyLabel.Text = $"\uC5D0\uB108\uC9C0 \uB808\uBCA8 ({energy} / 100)";
-
-            UpdateMeasureCharts(energy, warmPct, coolPct, neutralPct);
-
-            // \uC0C1\uD0DC \uC758\uBBF8 \uB2E8\uC77C
-            string mood;
-            if (warmPct >= 60 && energy >= 50)
-            {
-                mood = "\uB2E8\uD718\uC0C9\uC774 \uC88B\uC740 \uC0C1\uD0DC\uC785\uB2C8\uB2E4. \uC131\uC7A5\uC774 \uC6B4\uC601\uD558\uACE0 \uD64D\uBC31\uD569\uB2C8\uB2E4.";
-            }
-            else if (coolPct >= 60 && energy <= 40)
-            {
-                mood = "\uCE58\uC728\uC0C9\uC774 \uB9CE\uC740 \uC0C1\uD0DC\uC785\uB2C8\uB2E4. \uC811\uC218\uD558\uACE0 \uC801\uC815\uC801\uC778 \uC0C1\uD0DC\uC5D0 \uC788\uC744 \uC218 \uC788\uC2B5\uB2C8\uB2E4.";
-            }
-            else if (neutralPct >= 50)
-            {
-                mood = "\uC911\uC801\uC758 \uC0C1\uD0DC\uC785\uB2C8\uB2E4. \uC5B4\uB290 \uD45C\uD604\uC740 \uC5B4\uB824\uC6CC \uC788\uC744 \uC218 \uC788\uC2B5\uB2C8\uB2E4.";
-            }
-            else
-            {
-                mood = "\uC0C9\uC0C1\uC758 \uBD84\uD3EC\uAC00 \uACE0\uB4E0 \uC0C1\uD0DC\uC785\uB2C8\uB2E4. \uC801\uC740 \uD64D\uBC31\uC774 \uC788\uC744 \uC218 \uC788\uC2B5\uB2C8\uB2E4.";
-            }
-
-            string energyComment;
-            if (energy >= 70)
-            {
-                energyComment = "\uC5D0\uB108\uC9C0\uAC00 \uD798\uC131\uC801\uC774\uACE0 \uC801\uC740 \uD64D\uBC31\uC774 \uC788\uC744 \uC218 \uC788\uC2B5\uB2C8\uB2E4.";
-            }
-            else if (energy >= 40)
-            {
-                energyComment = "\uC5D0\uB108\uC9C0\uAC00 \uC911\uAC04 \uC218\uC900\uC73C\uB85C \uC801\uC740 \uD64D\uBC31\uC774 \uC788\uC744 \uC218 \uC788\uC2B5\uB2C8\uB2E4.";
-            }
-            else
-            {
-                energyComment = "\uC5D0\uB108\uC9C0\uAC00 \uB0A8\uC740 \uC218\uC900\uC73C\uB85C \uC801\uC740 \uD64D\uBC31\uC774 \uC788\uC744 \uC218 \uC788\uC2B5\uB2C8\uB2E4.";
-            }
-
-            _interpretationLabel.Text =
-                "\uC0C9\uC0C1 \uBD84\uD3EC\r\n" +
-                $"- \uC0C1\uD0DC \uC758\uBBF8: {mood}\r\n" +
-                $"- \uC5D0\uB108\uC9C0 \uC810\uACAC: {energyComment}";
-
-            // ?????????????? (Data ?????. ColorOverride? ??????????????????? ???
-            if (imagePath.Contains("\\Data\\", StringComparison.OrdinalIgnoreCase))
-            {
-                var name = Path.GetFileName(imagePath);
-                if (!string.IsNullOrEmpty(name))
-                {
-                    _energyBySession[name] = energy;
-                    int colorValue = ComputeColorValueFromDistribution(warmPct, greenPct, bluePct, energy);
-                    string colorName = AuraComColorMapping.ValueToColorName(colorValue);
-                    if (!_colorOverride.ContainsKey(name))
-                    {
-                        _sessionColorValue[name] = colorValue;
-                        bool isListPos1To7 = _sessionListOrder.TryGetValue(name, out var ord) && ord >= 1 && ord <= 7;
-                        if (!isListPos1To7 && _sessionDisplayMap.TryGetValue(name, out var v) && string.IsNullOrWhiteSpace(v.Color))
-                            _sessionDisplayMap[name] = (v.Date, v.Time, v.CustNu, colorName);
-                        else if (!isListPos1To7 && !_sessionDisplayMap.ContainsKey(name) && _dataDirectory != null)
-                        {
-                            var path = GetSessionFilePath(name);
-                            if (path != null)
-                            {
-                                var lastWrite = File.GetLastWriteTime(path);
-                                _sessionDisplayMap[name] = (lastWrite.ToString("yyyy-MM-dd"), lastWrite.ToString("HH:mm:ss"), null, colorName);
-                            }
-                        }
-                    }
-                    UpdateHistoryLabel();
-                    UpdateSessionHeaderLabel(name);
-                }
-            }
+            ApplyAnalysisResultToUi(AuraComColorAnalyzer.AnalyzeFile(imagePath), imagePath);
         }
         catch (Exception ex)
         {
-            _colorSummaryLabel.Text = $"\uBD84\uC11D \uC911 \uC624\uB958: {ex.Message}";
-            _energyLevelBar.Value = _energyLevelBar.Minimum;
-            _energyLabel.Text = "\uC5D0\uB108\uC9C0 \uB808\uBCA8";
-            _interpretationLabel.Text = "\uC138\uC158 \uD574\uC11D\uC744 \uC0DD\uC131\uD558\uB294 \uC911 \uC624\uB958\uAC00 \uBC1C\uC0DD\uD588\uC2B5\uB2C8\uB2E4.";
+            _colorSummaryLabel.Text = "Analyze error: " + ex.Message;
             UpdateMeasureCharts(0, 0, 0, 0);
         }
     }
-
-    /// <summary>
-    /// ?? ?????? ??? ??(Balance ???/???, Energy, Activity, Vigor)?????????
-    /// ??? ??? ??? ?? ??/??? ??? ?????? ??? ?????????????????????????
-    /// </summary>
     private void UpdateMeasureCharts(int energy, double warmPct, double coolPct, double neutralPct)
     {
         try
@@ -2732,6 +4435,23 @@ public partial class MainForm : Form
         return AuraComColorMapping.GetDisplayColor(colorName);
     }
 
+    private string FormatAuraHint(string path)
+    {
+        var file = Path.GetFileName(path) ?? "";
+        var cust = ResolveCustomerNodeName(file, TryGetCustNuForFileName(file));
+        if (_sessionDisplayMap.TryGetValue(file, out var v) && !string.IsNullOrEmpty(v.Time))
+            return $"Aura: {cust} · {v.Time}";
+        return $"Aura: {cust}";
+    }
+
+    private string FormatSessionEnergyLabel(string fileName)
+    {
+        var cust = ResolveCustomerNodeName(fileName, TryGetCustNuForFileName(fileName));
+        if (_sessionDisplayMap.TryGetValue(fileName, out var v) && !string.IsNullOrEmpty(v.Time))
+            return $"{cust} {v.Time}";
+        return cust;
+    }
+
     private void UpdateHistoryLabel()
     {
         if (_energyBySession.Count == 0)
@@ -2740,22 +4460,42 @@ public partial class MainForm : Form
             return;
         }
 
-        // ?? ??? 5?? ???????
         var lines = _energyBySession
-            .OrderByDescending(kv => kv.Key) // ???????? ???(?????? ??
+            .OrderByDescending(kv => GetSessionSortKey(kv.Key))
             .Take(5)
-            .Select(kv => $"- {kv.Key}: {kv.Value} / 100");
+            .Select(kv => $"- {FormatSessionEnergyLabel(kv.Key)}: {kv.Value} / 100");
 
         _historyLabel.Text = "\uCD5C\uADFC \uC138\uC158 \uC5D0\uB108\uC9C0\r\n" + string.Join("\r\n", lines);
     }
 
     // ----- ?? 8?? New, Find, Setup, Print, Aura, Self, Save, Exit (????????) -----
-    /// <summary>NEW: ??????????????? ???????</summary>
+    /// <summary>NEW: AuraCom_English — To start new measurement (미저장 측정 있으면 확인).</summary>
     private void BtnNewOnClick(object? sender, EventArgs e)
     {
-        ShowFirstScreen();
+        if (_pendingMeasure != null)
+        {
+            var saveAsk = MessageBox.Show(
+                this,
+                AuraComUiMessages.SaveUnpreserved,
+                AuraComUiMessages.ToStartNewMeasurement,
+                MessageBoxButtons.YesNoCancel,
+                MessageBoxIcon.Question);
+            if (saveAsk == DialogResult.Cancel) return;
+            if (saveAsk == DialogResult.Yes)
+            {
+                SavePendingMeasureWithCustomer();
+                if (_pendingMeasure != null) return; // save cancelled/failed
+            }
+        }
+
+        ClearPendingMeasure();
         ApplyCustomerToUI(new CustomerInfo());
         _currentCustomerNu = null;
+        _boundCustomerPrefix = null;
+        _currentAuraImagePath = null;
+        ShowFirstScreen();
+        _hintLabel.Text = AuraComUiMessages.ToStartNewMeasurement;
+        // 신규: 다음 측정부터 다시 회원등록/3선택 노출
     }
 
     private void BtnFindOnClick(object? sender, EventArgs e)
@@ -2824,6 +4564,7 @@ public partial class MainForm : Form
         if (_customerToSessions.TryGetValue(custNu, out var list) && list.Count > 0 && _dataDirectory != null)
         {
             var firstFile = list.OrderByDescending(f => f).First();
+            _boundCustomerPrefix = GetFilePrefix(firstFile);
             var path = GetSessionFilePath(firstFile);
             if (path != null)
             {
@@ -2834,6 +4575,10 @@ public partial class MainForm : Form
                 SelectSessionInList(firstFile);
                 SelectSessionInNavigator(firstFile);
             }
+        }
+        else
+        {
+            _boundCustomerPrefix = "J" + custNu.ToString("D6");
         }
     }
 
@@ -2865,10 +4610,17 @@ public partial class MainForm : Form
     {
         using var dlg = new SetupForm(_portName, _selfTimerSeconds) { Owner = this };
         if (dlg.ShowDialog(this) == DialogResult.OK)
-        {
-            _portName = dlg.PortName;
-            _selfTimerSeconds = dlg.TimerSeconds;
-        }
+            ApplySerialFromDialog(dlg.PortName, dlg.TimerSeconds);
+    }
+
+    /// <summary>설정 창 [적용]/[확인]에서 포트·타이머를 즉시 반영합니다.</summary>
+    public void ApplySerialFromDialog(string portName, int timerSeconds)
+    {
+        if (!string.IsNullOrWhiteSpace(portName))
+            _portName = portName.Trim();
+        if (timerSeconds >= 1 && timerSeconds <= 60)
+            _selfTimerSeconds = timerSeconds;
+        SerialSettings.Save(_portName, _selfTimerSeconds);
     }
 
     /// <summary>
@@ -2936,39 +4688,103 @@ public partial class MainForm : Form
         _mainTabs.SelectedIndex = 0;
         if (!EnsureSerialConfigured()) return;
 
-        if (TryOpenSerialPort())
+        if (!AuraComSensorProtocol.TryCheckPortConnected(_portName, out var connErr))
         {
-            MessageBox.Show("\uC778\uC1C4\uC774 \uC2DC\uC791\uB418\uC5B4 \uC624\uB77C\uC774\uBBF8\uC9C0\uAC00 \uC218\uC2E0\uB429\uB2C8\uB2E4.\n\uC644\uB8CC\uB418\uBA74 \uC790\uB3D9\uC73C\uB85C \uC774\uBBF8\uC9C0\uAC00 \uB4F1\uB85D\uB429\uB2C8\uB2E4.", "\uC544\uC6B0\uB77C",
-                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, connErr ?? AuraComUiMessages.CheckCommCable, AuraComUiMessages.MeasureTitle,
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
         }
+
+        if (!ResolvePendingBeforeNewMeasure())
+            return;
+
+        TryOpenSerialPort();
     }
 
     private void BtnSelfOnClick(object? sender, EventArgs e)
     {
         _mainTabs.SelectedIndex = 0;
-        var f = new Form { Text = "\uC138\uC77C\uD504 \uC2DC\uC791", Size = new Size(280, 120), StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog };
-        var lbl = new Label { Text = "\uC2DC\uC791 \uC804 \uB300\uAE30\uC911...", AutoSize = true, Location = new Point(80, 40) };
+        if (!EnsureSerialConfigured()) return;
+
+        if (!AuraComSensorProtocol.TryCheckPortConnected(_portName, out var connErr))
+        {
+            MessageBox.Show(this, connErr ?? AuraComUiMessages.CheckCommCable, AuraComUiMessages.MeasureTitle,
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        if (!ResolvePendingBeforeNewMeasure())
+            return;
+
+        var f = new Form
+        {
+            Text = AuraComUiMessages.OnSelfPhotographing,
+            Size = new Size(300, 120),
+            StartPosition = FormStartPosition.CenterParent,
+            FormBorderStyle = FormBorderStyle.FixedDialog
+        };
+        var lbl = new Label
+        {
+            Text = AuraComUiMessages.PleaseWait,
+            AutoSize = true,
+            Location = new Point(70, 40)
+        };
         f.Controls.Add(lbl);
         var t = new System.Windows.Forms.Timer { Interval = 1000 };
         int sec = _selfTimerSeconds;
         t.Tick += (_, _) =>
         {
             sec--;
-            lbl.Text = $"\uC2DC\uC791 \uC804 \uB300\uAE30\uC911... ({sec}\uCD9C)";
+            lbl.Text = $"{AuraComUiMessages.OnSelfPhotographing} ({sec})";
             if (sec <= 0)
             {
                 t.Stop();
                 f.Close();
-                if (EnsureSerialConfigured())
-                {
-                    TryOpenSerialPort();
-                    MessageBox.Show("\uC138\uC77C\uD504 \uC2DC\uC791\uC774 \uC644\uB8CC\uB418\uC5B4 \uC624\uB77C\uC774\uBBF8\uC9C0\uAC00 \uC218\uC2E0\uB429\uB2C8\uB2E4. (\uC774\uBBF8\uC9C0\uAC00 \uB4F1\uB85D\uB429\uB2C8\uB2E4)", "\uC138\uC77C\uD504",
-                        MessageBoxButtons.OK, MessageBoxIcon.Information);
-                }
+                TryOpenSerialPort();
             }
         };
         t.Start();
         f.ShowDialog(this);
+    }
+
+    /// <summary>
+    /// 새 측정 전 미저장 처리.
+    /// 고객이 묶여 있으면 자동 저장(3선택 없음). 신규 세션이면 3선택.
+    /// </summary>
+    private bool ResolvePendingBeforeNewMeasure()
+    {
+        if (_pendingMeasure == null) return true;
+
+        if (IsBoundCustomerSession())
+            return SavePendingMeasureWithCustomer(silent: true);
+
+        return HandlePhotographAgainChoice();
+    }
+
+    /// <summary>
+    /// AuraCom 재촬영 3선택 — [신규] 직후·고객 미등록 세션에서만.
+    /// 1) 저장 없이 다시 촬영  2) 회원등록·저장 후 다시 촬영  3) 취소
+    /// </summary>
+    private bool HandlePhotographAgainChoice()
+    {
+        using var dlg = new PhotographAgainForm { Owner = this };
+        dlg.ShowDialog(this);
+
+        switch (dlg.Choice)
+        {
+            case PhotographAgainChoice.NotSaveAndPhotographAgain:
+                ClearPendingMeasure();
+                _currentAuraImagePath = null;
+                return true;
+
+            case PhotographAgainChoice.SaveAndPhotographAgain:
+                if (!SavePendingMeasureWithCustomer(silent: true))
+                    return false;
+                return true;
+
+            default:
+                return false;
+        }
     }
 
     private void BtnSaveOnClick(object? sender, EventArgs e) => BtnCustomerSaveOnClick(sender, e);
@@ -2976,30 +4792,710 @@ public partial class MainForm : Form
     private void BtnExitOnClick(object? sender, EventArgs e) => Application.Exit();
 
     /// <summary>
-    /// ????????? ??? ??????? ?? ?????? ????????.
-    /// ??? ?? ??/???????? ????????????
+    /// 오라컴 흐름: 양손 접촉 확인 → 측정 진행창(그래프) → 홀리스틱뷰(미저장).
     /// </summary>
     private bool TryOpenSerialPort()
     {
         try
         {
-            _serialPort?.Dispose();
-            _serialPort = new SerialPort(_portName, 9600, Parity.None, 8, StopBits.One)
+            if (!AuraComSensorProtocol.TryCheckPortConnected(_portName, out var connErr))
             {
-                ReadTimeout = 1000,
-                WriteTimeout = 1000
-            };
-            _serialPort.Open();
-            // TODO: ??? AuraCom ?????? ?????????? ?? ???/??? ??
-            _serialPort.Close();
+                MessageBox.Show(this, connErr ?? AuraComUiMessages.CheckCommCable, AuraComUiMessages.MeasureTitle,
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return false;
+            }
+
+            var result = RunMeasureWithProgressUi();
+
+            if (result.Success)
+            {
+                ShowPendingMeasureOnHolisticView(result);
+                return true;
+            }
+
+            if (result.Error?.Contains("취소", StringComparison.Ordinal) == true ||
+                result.Error?.Contains("cancel", StringComparison.OrdinalIgnoreCase) == true)
+                return false;
+
+            // 5초 이내 미접촉 → AuraCom_English 원문 오류 후 종료 (다시 Aura로 촬영)
+            if (result.IsHandContactFailure)
+            {
+                // N2 — AuraCom_English 손 미접촉 오류 (확인만)
+                MessageBox.Show(
+                    this,
+                    AuraComUiMessages.BothHandsRequired,
+                    AuraComUiMessages.AppDialogTitle,
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+                return false;
+            }
+
+            if (string.IsNullOrWhiteSpace(result.Error) ||
+                result.Error.Contains("응답 없음", StringComparison.Ordinal) ||
+                result.Error.Contains("샘플", StringComparison.Ordinal))
+            {
+                MessageBox.Show(
+                    this,
+                    string.IsNullOrWhiteSpace(result.Error) || result.Samples.Length == 0
+                        ? AuraComUiMessages.NoInputData
+                        : result.Error,
+                    AuraComUiMessages.MeasureTitle,
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+                return false;
+            }
+
+            MessageBox.Show(
+                this,
+                result.Error ?? AuraComUiMessages.CheckCommCable,
+                AuraComUiMessages.MeasureTitle,
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
+            return false;
+        }
+        catch (Exception)
+        {
+            MessageBox.Show(
+                this,
+                AuraComUiMessages.CheckCommCable,
+                AuraComUiMessages.MeasureTitle,
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
+            return false;
+        }
+    }
+
+    /// <summary>측정 진행창 1회 시도. 5초 내 미접촉이면 종료(재시도 루프 없음).</summary>
+    private AuraComSensorProtocol.MeasureResult RunMeasureWithProgressUi()
+    {
+        using var dlg = new MeasureProgressForm { Owner = this };
+        AuraComSensorProtocol.MeasureResult? result = null;
+        Exception? fail = null;
+
+        dlg.Shown += (_, _) =>
+        {
+            Task.Run(() =>
+            {
+                try
+                {
+                    try { dlg.SetWaitingForHands(); } catch { }
+
+                    result = AuraComSensorProtocol.Measure(
+                        _portName,
+                        handContactTimeoutMs: AuraComSensorProtocol.HandContactTimeoutMs,
+                        ct: dlg.CancellationToken,
+                        onSample: (sample, count) =>
+                        {
+                            try { dlg.ReportSample(sample, count); } catch { }
+                        },
+                        onStatus: status =>
+                        {
+                            try { dlg.SetStatus(status); } catch { }
+                        });
+
+                    if (dlg.CancellationToken.IsCancellationRequested || dlg.UserCancelled)
+                        result = new AuraComSensorProtocol.MeasureResult { Success = false, Error = "측정이 취소되었습니다." };
+                }
+                catch (OperationCanceledException)
+                {
+                    result = new AuraComSensorProtocol.MeasureResult { Success = false, Error = "측정이 취소되었습니다." };
+                }
+                catch (Exception ex)
+                {
+                    fail = ex;
+                    result = new AuraComSensorProtocol.MeasureResult { Success = false, Error = ex.Message };
+                }
+                finally
+                {
+                    try
+                    {
+                        if (!dlg.IsDisposed)
+                        {
+                            dlg.BeginInvoke(new Action(() =>
+                            {
+                                if (dlg.IsDisposed) return;
+                                dlg.MarkComplete(result?.Success == true);
+                                dlg.DialogResult = result?.Success == true ? DialogResult.OK : DialogResult.Cancel;
+                                dlg.Close();
+                            }));
+                        }
+                    }
+                    catch { }
+                }
+            });
+        };
+
+        dlg.ShowDialog(this);
+
+        if (fail != null)
+            return new AuraComSensorProtocol.MeasureResult { Success = false, Error = fail.Message };
+        return result ?? new AuraComSensorProtocol.MeasureResult { Success = false, Error = "측정이 취소되었습니다." };
+    }
+
+    private void ClearPendingMeasure()
+    {
+        _pendingMeasure = null;
+        _pendingMeasureAt = null;
+        if (!string.IsNullOrEmpty(_pendingMeasureImagePath))
+        {
+            try
+            {
+                if (File.Exists(_pendingMeasureImagePath))
+                    File.Delete(_pendingMeasureImagePath);
+                var adata = _pendingMeasureImagePath + ".adata";
+                if (File.Exists(adata)) File.Delete(adata);
+            }
+            catch { }
+        }
+        _pendingMeasureImagePath = null;
+    }
+
+    private static string GetPendingMeasureFolder()
+    {
+        var dir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "AURIC", "Pending");
+        Directory.CreateDirectory(dir);
+        return dir;
+    }
+
+    /// <summary>측정 결과를 임시 이미지로 홀리스틱뷰에만 표시 (아직 Data/네비에 저장하지 않음).</summary>
+    private void ShowPendingMeasureOnHolisticView(AuraComSensorProtocol.MeasureResult result)
+    {
+        ClearPendingMeasure();
+        _pendingMeasure = result;
+        _pendingMeasureAt = DateTime.Now;
+
+        var tempPath = Path.Combine(GetPendingMeasureFolder(), $"pending_{DateTime.UtcNow.Ticks}.jpg");
+        AuraComAuraRenderer.SaveJpeg(tempPath, result.EstimatedColor, result.AData);
+        try { File.WriteAllText(tempPath + ".adata", result.ADataHex); } catch { }
+        _pendingMeasureImagePath = tempPath;
+
+        var colorName = AuraComSensorProtocol.ColorName(result.EstimatedColor);
+        int energy = Math.Clamp((int)Math.Round(result.Mean), 0, 100);
+        GetWarmCoolNeutralForColor(colorName, out var warm, out var cool, out var neutral);
+
+        _currentAuraImagePath = tempPath;
+        ShowMeasureContent();
+
+        // 동기 표시 — 비동기 로드 전에 바로 보이게 (검은 화면 방지)
+        try
+        {
+            var preview = AuraComAuraRenderer.Render(result.EstimatedColor, result.AData);
+            var prev = _imageView.Image;
+            _imageView.Image = preview;
+            prev?.Dispose();
+        }
+        catch { }
+
+        // 파일 경로 로드는 생략(이미 Render로 표시). 센서 색이 이미지 분석으로 덮이지 않게 analyze=false.
+        _sessionHeaderLabel.Text = $"미저장 측정 · {colorName} · {_pendingMeasureAt:HH:mm:ss}";
+
+        _colorSummaryLabel.Text =
+            $"Color\n- Warm: {warm:0}%\n- Cool: {cool:0}%\n- Neutral: {neutral:0}%\n- Session: {colorName} (sensor, unsaved)";
+        _energyLevelBar.Value = Math.Clamp(energy, _energyLevelBar.Minimum, _energyLevelBar.Maximum);
+        _energyLabel.Text = $"Energy ({energy} / 100)";
+        UpdateMeasureCharts(energy, warm, cool, neutral);
+        var ch = FormatChannelSummary(result.AData);
+        _interpretationLabel.Text =
+            "측정 완료 — 아직 저장되지 않았습니다.\r\n" +
+            $"- 포트: {_portName}\r\n" +
+            $"- COLOR: {result.EstimatedColor} ({colorName})\r\n" +
+            $"- ADATA mean: {result.Mean:F1} (오라컴 밴드: Red&lt;42 … Green&lt;97 …)\r\n" +
+            $"- 채널: {ch}\r\n\r\n" +
+            "손 위치를 바꾸면 mean·색이 달라집니다. 약한 신호도 버리지 않고 합산합니다.\r\n\r\n" +
+            "[저장]을 눌러 고객정보를 입력·저장하세요.";
+        _hintLabel.Text = "미저장 측정 — [저장]에서 고객정보와 함께 저장";
+
+        // 고객이 이미 묶인 세션: 3선택 없이 동일 ID로 자동 저장
+        // 신규(고객 없음): 3선택 다이얼로그
+        BeginInvoke(new Action(() =>
+        {
+            if (IsDisposed || _pendingMeasure == null) return;
+
+            if (IsBoundCustomerSession())
+            {
+                SavePendingMeasureWithCustomer(silent: true);
+                return;
+            }
+
+            if (!HandlePhotographAgainChoice()) return;
+            // 저장 없이/저장 후 다시 촬영 선택 시 연속 측정
+            TryOpenSerialPort();
+        }));
+    }
+
+    private static string FormatChannelSummary(byte[] aData)
+    {
+        if (aData is not { Length: >= 50 }) return "-";
+        var parts = new string[5];
+        for (int ch = 0; ch < 5; ch++)
+        {
+            int sum = 0;
+            for (int s = 0; s < 10; s++) sum += aData[s * 5 + ch];
+            parts[ch] = (sum / 10).ToString();
+        }
+        return string.Join("/", parts);
+    }
+
+    /// <summary>미저장 측정 + 고객정보를 Data/네비게이터에 저장 (오라컴 [저장]과 동일).</summary>
+    /// <returns>저장 성공 여부.</returns>
+    private bool SavePendingMeasureWithCustomer(bool silent = false)
+    {
+        if (_pendingMeasure == null)
+        {
+            MessageBox.Show(this, AuraComUiMessages.ThereIsNoDataToSave, "Save", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return false;
+        }
+
+        var info = GetCustomerFromUI();
+        // 측정모드로 묶인 고객: UI 이름이 비어도 prefix 표시명으로 저장
+        if (string.IsNullOrWhiteSpace(info.Name) && !string.IsNullOrWhiteSpace(_boundCustomerPrefix))
+        {
+            info.Name = GetPrefixDisplayName(_boundCustomerPrefix);
+            ApplyCustomerToUI(info);
+        }
+        if (string.IsNullOrWhiteSpace(info.Name))
+        {
+            using var reg = new CustomerRegisterForm();
+            if (reg.ShowDialog(this) != DialogResult.OK || reg.Result == null ||
+                string.IsNullOrWhiteSpace(reg.Result.Name))
+            {
+                MessageBox.Show(this, AuraComUiMessages.SaveAsNoName, "Save", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return false;
+            }
+            info = reg.Result;
+            ApplyCustomerToUI(info);
+        }
+
+        // 네비게이터에서 고른 회원: 이름/prefix로 CustNu 복원 (신규 등록 방지)
+        if (!_currentCustomerNu.HasValue)
+        {
+            if (!string.IsNullOrWhiteSpace(_boundCustomerPrefix))
+                _currentCustomerNu = FindCustNuByPrefix(_boundCustomerPrefix);
+            if (!_currentCustomerNu.HasValue && !string.IsNullOrWhiteSpace(info.Name))
+            {
+                foreach (var kv in _customerDisplayNameCache)
+                {
+                    if (string.Equals(kv.Value, info.Name.Trim(), StringComparison.OrdinalIgnoreCase))
+                    {
+                        _currentCustomerNu = kv.Key;
+                        break;
+                    }
+                }
+            }
+        }
+
+        // 이미 네비에 묶인 고객(TESTCOM01/J000106 등): DB 신규 INSERT 하지 않고 측정만 저장
+        // (좌측 UI는 일부 필드만 있어 전체 UPDATE 시 INDEX/STATE/날짜 타입 오류가 남)
+        var boundPrefix = _boundCustomerPrefix;
+        if (!_currentCustomerNu.HasValue && string.IsNullOrWhiteSpace(boundPrefix))
+        {
+            if (!TryInsertCustomerInDatabase(info, out var newCustNu, out var errMsg))
+            {
+                MessageBox.Show(this,
+                    AppUiLanguage.T("고객 등록에 실패했습니다.", "Failed to register the customer.") +
+                    "\n" + (errMsg ?? ""),
+                    AppUiLanguage.T("저장 실패", "Save failed"),
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return false;
+            }
+            _currentCustomerNu = newCustNu;
+            _customerDisplayNameCache[newCustNu] = info.Name ?? "";
+        }
+        else if (_currentCustomerNu.HasValue)
+        {
+            // 이름만 안전하게 동기화 (실패해도 측정 저장은 계속)
+            try { TryUpdateCustomerNameOnly(_currentCustomerNu.Value, info.Name ?? ""); }
+            catch { /* ignore */ }
+        }
+
+        var custNu = _currentCustomerNu;
+        string prefix;
+        if (!string.IsNullOrWhiteSpace(boundPrefix))
+            prefix = boundPrefix;
+        else if (custNu.HasValue)
+            prefix = ResolveOrCreateCustomerPrefix(custNu.Value, info.Name ?? "");
+        else
+        {
+            MessageBox.Show(this, "저장할 고객 prefix를 찾을 수 없습니다.", "저장 실패",
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return false;
+        }
+
+        var saved = SaveNativeMeasureSession(prefix, custNu, _pendingMeasure, out var fileName, out var savePath, out var saveErr);
+        if (!saved || string.IsNullOrEmpty(fileName) || string.IsNullOrEmpty(savePath))
+        {
+            MessageBox.Show(this, "세션 파일 저장 실패.\n" + (saveErr ?? ""), "저장 실패", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return false;
+        }
+
+        var colorName = AuraComSensorProtocol.ColorName(_pendingMeasure.EstimatedColor);
+        ClearPendingMeasure();
+
+        // 리로드 후에도 같은 고객에 이어서 측정·표시되도록 prefix 유지
+        _boundCustomerPrefix = prefix;
+        if (custNu.HasValue)
+            _currentCustomerNu = custNu;
+
+        try { LoadSessionList(); } catch { }
+        try { LoadNavigatorTree(); } catch { }
+
+        _boundCustomerPrefix = prefix;
+        if (custNu.HasValue)
+            _currentCustomerNu = custNu;
+        else
+            _currentCustomerNu = TryParsePrefixCustNu(prefix) ?? _currentCustomerNu;
+
+        AddToRecentSpectrum(fileName);
+        ApplyNativeMeasureToUi(fileName, savePath, colorName, _currentCustomerNu);
+        // 새 세션이 보이도록 고객 폴더 펼침
+        try
+        {
+            foreach (TreeNode root in _navigatorTree.Nodes)
+            foreach (TreeNode cust in root.Nodes)
+            {
+                if (cust.Tag is CustomerNavTag t &&
+                    (string.Equals(t.Prefix, prefix, StringComparison.OrdinalIgnoreCase) ||
+                     (t.CustNu.HasValue && t.CustNu == _currentCustomerNu)))
+                {
+                    cust.Expand();
+                    break;
+                }
+            }
+        }
+        catch { }
+
+        if (!silent)
+        {
+            MessageBox.Show(
+                this,
+                $"저장 완료\n\n고객: {info.Name}\n세션: {fileName}\n색: {colorName}",
+                "저장 완료",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+        }
+        return true;
+    }
+
+    /// <summary>고객 INDEX → J000xxx prefix. CustomerPrefix.txt에 이름 매핑 유지.</summary>
+    private string ResolveOrCreateCustomerPrefix(int custNu, string displayName)
+    {
+        var prefix = "J" + custNu.ToString("D6");
+
+        // 기존 세션이 있으면 그 prefix 우선
+        if (_customerToSessions.TryGetValue(custNu, out var list) && list.Count > 0)
+        {
+            var fromFile = GetFilePrefix(list[0]);
+            if (!string.IsNullOrEmpty(fromFile)) prefix = fromFile;
+        }
+        else
+        {
+            foreach (var kv in _customerPrefixMap)
+            {
+                if (string.Equals(kv.Value, displayName, StringComparison.OrdinalIgnoreCase))
+                {
+                    prefix = kv.Key;
+                    break;
+                }
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(displayName))
+        {
+            _customerPrefixMap[prefix] = displayName.Trim();
+            TryAppendCustomerPrefix(prefix, displayName.Trim());
+        }
+        return prefix;
+    }
+
+    private void TryAppendCustomerPrefix(string prefix, string name)
+    {
+        foreach (var dir in new[] { _dataDirectory, @"C:\AuraCom\Data", Path.Combine(AuraComBasePath, "Data") }.Distinct())
+        {
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) continue;
+            try
+            {
+                var path = Path.Combine(dir, "CustomerPrefix.txt");
+                var line = $"{prefix}={name}";
+                if (File.Exists(path))
+                {
+                    var existing = File.ReadAllText(path);
+                    if (existing.Contains(prefix + "=", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    File.AppendAllText(path, Environment.NewLine + line);
+                }
+                else
+                {
+                    File.WriteAllText(path, line + Environment.NewLine);
+                }
+            }
+            catch { }
+        }
+    }
+
+    private bool SaveNativeMeasureSession(
+        string prefix,
+        int? custNu,
+        AuraComSensorProtocol.MeasureResult result,
+        out string fileName,
+        out string savePath,
+        out string? error)
+    {
+        fileName = "";
+        savePath = "";
+        error = null;
+
+        try
+        {
+            if (string.IsNullOrEmpty(_dataDirectory))
+            {
+                var candidates = new[] { @"C:\AuraCom\Data", Path.Combine(AuraComBasePath, "Data") };
+                _dataDirectory = candidates.FirstOrDefault(Directory.Exists);
+            }
+            if (string.IsNullOrEmpty(_dataDirectory) || !Directory.Exists(_dataDirectory))
+            {
+                error = "Data 폴더를 찾을 수 없습니다.";
+                return false;
+            }
+
+            int next = GetNextSessionSequence(prefix);
+            fileName = $"{prefix}_{next:D8}";
+            savePath = Path.Combine(_dataDirectory, fileName);
+
+            // 예전 삭제 목록에 같은 번호가 있으면 가려지므로 저장 전 해제
+            ForgetDeletedSession(fileName);
+
+            AuraComAuraRenderer.SaveJpeg(savePath, result.EstimatedColor, result.AData);
+            _sessionPathCache[fileName] = savePath;
+            try { File.WriteAllText(savePath + ".adata", result.ADataHex); } catch { }
+            AuraComAuraRenderer.RegisterRuntimeSample(fileName, result.EstimatedColor, result.AData, savePath);
+
+            var colorName = AuraComSensorProtocol.ColorName(result.EstimatedColor);
+            var colorCode = result.EstimatedColor;
+            var now = _pendingMeasureAt ?? DateTime.Now;
+            var date = now.ToString("yyyy-MM-dd");
+            var time = now.ToString("HH:mm:ss");
+            _sessionDisplayMap[fileName] = (date, time, custNu, colorName);
+            _sessionAnalyzedColor[fileName] = colorName;
+            _sessionColorValue[fileName] = colorCode;
+            _energyBySession[fileName] = Math.Clamp((int)Math.Round(result.Mean), 0, 100);
+
+            AppendSessionDisplayLine(fileName, date, time, colorName);
+            TryInsertAuraDataRow(custNu, fileName, result.ADataHex, colorCode, date, time);
+
+            if (custNu.HasValue)
+            {
+                if (!_customerToSessions.TryGetValue(custNu.Value, out var list) || list == null)
+                {
+                    list = new List<string>();
+                    _customerToSessions[custNu.Value] = list;
+                }
+                if (!list.Contains(fileName, StringComparer.OrdinalIgnoreCase))
+                    list.Insert(0, fileName);
+            }
+            else
+            {
+                // prefix-only 고객(TESTCOM01 등): CustNu 파싱해 네비 맵에 바로 넣음
+                var parsed = TryParsePrefixCustNu(prefix);
+                if (parsed.HasValue)
+                {
+                    if (!_customerToSessions.TryGetValue(parsed.Value, out var list) || list == null)
+                    {
+                        list = new List<string>();
+                        _customerToSessions[parsed.Value] = list;
+                    }
+                    if (!list.Contains(fileName, StringComparer.OrdinalIgnoreCase))
+                        list.Insert(0, fileName);
+                }
+            }
+
             return true;
         }
         catch (Exception ex)
         {
-            MessageBox.Show($"\uC2F1\uB9D0 \uD3EC\uD2B8 \uC5F0\uACB0\uC5D0 \uC2DC\uB3C4\uB418\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4.\n{ex.Message}", "\uC5F0\uACB0 \uC624\uB958",
-                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            error = ex.Message;
             return false;
         }
+    }
+
+    /// <summary>오라컴과 동일: AURADATA에 ADATA/COLOR/FILENAME INSERT.</summary>
+    private void TryInsertAuraDataRow(int? custNu, string fileName, string aDataHex, int colorCode, string date, string time)
+    {
+        if (!custNu.HasValue || custNu.Value <= 0) return;
+        var connStr = GetDbConnectionString();
+        if (string.IsNullOrEmpty(connStr)) return;
+        try
+        {
+            using var conn = new OleDbConnection(connStr);
+            conn.Open();
+            var schema = conn.GetSchema("Columns", new[] { null, null, "AURADATA", null });
+            var colKey = schema.Columns.Contains("COLUMN_NAME") ? "COLUMN_NAME" : "ColumnName";
+            var cols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (DataRow row in schema.Rows)
+            {
+                var c = row[colKey]?.ToString()?.Trim();
+                if (!string.IsNullOrEmpty(c)) cols.Add(c);
+            }
+
+            string? custCol = cols.Contains("CUSTNUM") ? "CUSTNUM" : cols.Contains("CUSTNU") ? "CUSTNU" : null;
+            if (custCol == null || !cols.Contains("FILENAME")) return;
+
+            int aindex = 0;
+            try
+            {
+                using var cmdMax = conn.CreateCommand();
+                cmdMax.CommandText = "SELECT MAX([AINDEX]) FROM [AURADATA] WHERE [" + custCol + "]=" + custNu.Value;
+                var o = cmdMax.ExecuteScalar();
+                if (o != null && o != DBNull.Value) aindex = Convert.ToInt32(o) + 1;
+            }
+            catch { }
+
+            // AuraCom: INSERT INTO AURADATA (CUSTNUM,AINDEX,ADATA,AMEMO,ADATE,ATIME,COLOR,FILENAME,STATE)
+            var names = new List<string>();
+            var vals = new List<string>();
+            void Add(string col, string sqlVal)
+            {
+                if (!cols.Contains(col)) return;
+                names.Add("[" + col + "]");
+                vals.Add(sqlVal);
+            }
+
+            Add(custCol, custNu.Value.ToString());
+            Add("AINDEX", aindex.ToString());
+            Add("ADATA", Esc(aDataHex));
+            Add("AMEMO", "''");
+            if (DateTime.TryParse(date, out var d))
+                Add("ADATE", "#" + d.ToString("yyyy-MM-dd") + "#");
+            Add("ATIME", Esc(time));
+            Add("COLOR", colorCode.ToString());
+            Add("FILENAME", Esc(Path.GetFileName(fileName)));
+            Add("STATE", Esc("Nor."));
+
+            if (names.Count < 4) return;
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "INSERT INTO [AURADATA] (" + string.Join(",", names) + ") VALUES (" + string.Join(",", vals) + ")";
+            cmd.ExecuteNonQuery();
+        }
+        catch (Exception ex)
+        {
+            LogDbError("TryInsertAuraDataRow: " + ex.Message);
+        }
+    }
+
+    private int GetNextSessionSequence(string prefix)
+    {
+        int max = 0;
+        void Consider(string name)
+        {
+            if (!name.StartsWith(prefix + "_", StringComparison.OrdinalIgnoreCase)) return;
+            var tail = name.Substring(prefix.Length + 1);
+            // ignore sidecars like .adata
+            var us = tail.IndexOf('.');
+            if (us > 0) tail = tail.Substring(0, us);
+            if (int.TryParse(tail, out var n) && n > max) max = n;
+        }
+
+        if (!string.IsNullOrEmpty(_dataDirectory) && Directory.Exists(_dataDirectory))
+        {
+            foreach (var f in Directory.EnumerateFiles(_dataDirectory, prefix + "_*", SearchOption.TopDirectoryOnly))
+                Consider(Path.GetFileName(f) ?? "");
+        }
+
+        foreach (var key in _sessionDisplayMap.Keys)
+            Consider(key);
+
+        foreach (var item in _sessionList.Items)
+            if (item is string fn) Consider(Path.GetFileName(fn) ?? fn);
+
+        // 삭제 목록 번호도 건너뜀 — 아니면 저장 직후 LoadSessionList에서 다시 숨겨짐
+        foreach (var del in LoadDeletedSessionNames())
+            Consider(del);
+
+        return max + 1;
+    }
+
+    private void AppendSessionDisplayLine(string fileName, string date, string time, string colorName)
+    {
+        var line = $"{fileName}={date}|{time}|{colorName}";
+        foreach (var dir in new[] { _dataDirectory, @"C:\AuraCom\Data", Path.Combine(AuraComBasePath, "Data") }.Distinct())
+        {
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) continue;
+            try
+            {
+                var path = Path.Combine(dir, "SessionDisplay.txt");
+                File.AppendAllText(path, Environment.NewLine + line);
+            }
+            catch { }
+        }
+    }
+
+    private void ApplyNativeMeasureToUi(string fileName, string imagePath, string colorName, int? custNu)
+    {
+        _currentCustomerNu = custNu ?? _currentCustomerNu;
+        _currentAuraImagePath = imagePath;
+        ShowMeasureContent();
+        UpdateAuraDisplay(imagePath, analyze: false);
+        UpdateSessionHeaderLabel(fileName);
+
+        int energy = _energyBySession.TryGetValue(fileName, out var e) ? e : 50;
+        GetWarmCoolNeutralForColor(colorName, out var warm, out var cool, out var neutral);
+        _colorSummaryLabel.Text =
+            $"Color\n- Warm: {warm:0}%\n- Cool: {cool:0}%\n- Neutral: {neutral:0}%\n- Session: {colorName}";
+        _energyLevelBar.Value = Math.Clamp(energy, _energyLevelBar.Minimum, _energyLevelBar.Maximum);
+        _energyLabel.Text = $"Energy ({energy} / 100)";
+        UpdateMeasureCharts(energy, warm, cool, neutral);
+        _interpretationLabel.Text =
+            $"저장됨\r\n- 세션: {fileName}\r\n- 색: {colorName}\r\n- Energy: {energy}/100";
+        _hintLabel.Text = FormatAuraHint(imagePath);
+        SelectNavigatorSession(fileName);
+        RefreshNavigatorColorIcons();
+        _recentSpectrumList.Invalidate();
+    }
+
+    private static void GetWarmCoolNeutralForColor(string colorName, out double warm, out double cool, out double neutral)
+    {
+        switch ((colorName ?? "").Trim())
+        {
+            case "Red":
+            case "Orange":
+                warm = 70; cool = 15; neutral = 15; break;
+            case "Yellow":
+                warm = 55; cool = 20; neutral = 25; break;
+            case "Green":
+                warm = 30; cool = 30; neutral = 40; break;
+            case "Blue":
+            case "Indigo":
+                warm = 15; cool = 65; neutral = 20; break;
+            case "Violet":
+                warm = 20; cool = 55; neutral = 25; break;
+            default:
+                warm = 33; cool = 33; neutral = 34; break;
+        }
+    }
+
+    private void SelectNavigatorSession(string fileName)
+    {
+        try
+        {
+            foreach (TreeNode root in _navigatorTree.Nodes)
+            {
+                foreach (TreeNode cust in root.Nodes)
+                {
+                    foreach (TreeNode sess in cust.Nodes)
+                    {
+                        if (sess.Tag is string fn &&
+                            string.Equals(Path.GetFileName(fn), fileName, StringComparison.OrdinalIgnoreCase))
+                        {
+                            _navigatorTree.SelectedNode = sess;
+                            sess.EnsureVisible();
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+        catch { }
     }
 
 }

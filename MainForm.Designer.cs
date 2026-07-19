@@ -71,7 +71,7 @@ public partial class MainForm
             Dock = DockStyle.Fill,
             ColumnCount = 2,
         };
-        _rootLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 260));
+        _rootLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 280));
         _rootLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
         // 사이드바: 실제 의료용 장비에서 많이 쓰는
@@ -156,7 +156,10 @@ public partial class MainForm
 
         _sessionList = new ListBox
         {
-            Dock = DockStyle.Fill,
+            Dock = DockStyle.None,
+            Visible = false,
+            Width = 0,
+            Height = 0,
             BackColor = Color.FromArgb(244, 247, 251),
             ForeColor = Color.FromArgb(70, 95, 125),
             BorderStyle = BorderStyle.None
@@ -165,14 +168,14 @@ public partial class MainForm
         _sessionList.Items.Add("샘플 세션 1");
         _sessionList.Items.Add("샘플 세션 2");
 
-        // 네비게이터 (촬영 히스토리: 이름 + 날짜 트리) — 최근 스펙트럼 바로 아래
+        // 네비게이터 — 고객정보(검색) 아래, 남은 세로 공간 전체 사용
         _navigatorGroup = new GroupBox
         {
             Text = "네비게이터",
-            Dock = DockStyle.Top,
-            Height = 220,
+            Dock = DockStyle.Fill,
             Font = new Font("Segoe UI", 9f),
-            ForeColor = Color.FromArgb(60, 90, 120)
+            ForeColor = Color.FromArgb(60, 90, 120),
+            Padding = new Padding(8, 8, 8, 8)
         };
         _navigatorImageList = new ImageList { ImageSize = new Size(16, 16), ColorDepth = ColorDepth.Depth32Bit };
         _navigatorTree = new TreeView
@@ -182,18 +185,25 @@ public partial class MainForm
             ForeColor = Color.FromArgb(70, 95, 125),
             BorderStyle = BorderStyle.None,
             HideSelection = false,
+            ShowLines = true,
+            ShowPlusMinus = true,
+            ShowRootLines = true,
+            Indent = 19,
+            ItemHeight = 18,
             ImageList = _navigatorImageList
         };
         _navigatorGroup.Controls.Add(_navigatorTree);
 
-        // 최근 스펙트럼 (최근 연 5건)
+        // 최근 스펙트럼 — 탭 영역 오른쪽 (헤더 아래 body 안에 배치)
         _recentSpectrumGroup = new GroupBox
         {
             Text = "최근 스펙트럼",
-            Dock = DockStyle.Top,
-            Height = 130,
+            Dock = DockStyle.Right,
+            Width = 210,
             Font = new Font("Segoe UI", 9f),
-            ForeColor = Color.FromArgb(60, 90, 120)
+            ForeColor = Color.FromArgb(60, 90, 120),
+            Padding = new Padding(6, 10, 6, 6),
+            Margin = new Padding(8, 4, 0, 0)
         };
         _recentSpectrumList = new ListBox
         {
@@ -201,16 +211,28 @@ public partial class MainForm
             BackColor = Color.FromArgb(244, 247, 251),
             ForeColor = Color.FromArgb(70, 95, 125),
             BorderStyle = BorderStyle.None,
-            IntegralHeight = true
+            IntegralHeight = false,
+            Font = new Font("Segoe UI", 8.25f)
+        };
+        var recentHint = new Label
+        {
+            Text = "최신 ↑",
+            Dock = DockStyle.Top,
+            Height = 22,
+            Font = new Font("Segoe UI", 8f),
+            ForeColor = Color.FromArgb(120, 140, 160),
+            TextAlign = ContentAlignment.MiddleRight,
+            Padding = new Padding(0, 0, 4, 0)
         };
         _recentSpectrumGroup.Controls.Add(_recentSpectrumList);
+        _recentSpectrumGroup.Controls.Add(recentHint);
 
-        // 고객 정보 그룹 — 메뉴 아래 (검색 + 탭: 정보1 / 정보2)
+        // 고객 정보 그룹 — 메뉴 아래 (검색 포함) → 그 아래 네비게이터
         _customerGroup = new GroupBox
         {
             Text = "고객정보",
             Dock = DockStyle.Top,
-            Height = 220,
+            Height = 200,
             Font = new Font("Segoe UI", 9f),
             ForeColor = Color.FromArgb(60, 90, 120)
         };
@@ -374,7 +396,7 @@ public partial class MainForm
             Text = "좌측에서 세션을 선택하면 이미지를 표시할 예정입니다."
         };
 
-        // 홀리스틱뷰: 2열 × 4행 그리드 (연한 실선으로 구분)
+        // 홀리스틱뷰: 오라 이미지를 크게 (2행 span), 차트는 아래
         _analysisPanel.Padding = new Padding(8, 8, 8, 8);
         var measureGrid = new TableLayoutPanel
         {
@@ -385,61 +407,69 @@ public partial class MainForm
             Margin = new Padding(0),
             Padding = new Padding(0)
         };
-        measureGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25f));
-        measureGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 75f));
-        for (int r = 0; r < 4; r++)
-            measureGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 25f));
+        measureGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 38f));
+        measureGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 62f));
+        measureGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 28f));
+        measureGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 22f));
+        measureGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 25f));
+        measureGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 25f));
 
         Panel CellPanel() => new Panel { Dock = DockStyle.Fill, Padding = new Padding(6) };
 
-        var cell00 = CellPanel(); // 1행 좌측: 오라 사진
-        var cell01 = CellPanel(); // 1행 우측: 세션 요약/최근 세션
-        var cell10 = CellPanel(); // 2행 좌측: Activity ~ Relaxation
-        var cell11 = CellPanel(); // 2행 우측: Energy Level
-        var cell20 = CellPanel(); // 3행 좌측: Balance Diagram (radar)
-        var cell21 = CellPanel(); // 3행 우측: Balance Diagram (bar)
-        var cell30 = CellPanel(); // 4행 좌측: Vigor % Stability
-        var cell31 = CellPanel(); // 4행 우측: 세션 해석
+        var cell00 = CellPanel(); // 오라 사진 (2행 span)
+        var cell01 = CellPanel(); // 최근 세션
+        var cell11 = CellPanel(); // Energy / Activity 묶음
+        var cell20 = CellPanel(); // Balance radar
+        var cell21 = CellPanel(); // Balance bar
+        var cell30 = CellPanel(); // Vigor
+        var cell31 = CellPanel(); // 해석
 
-        // 1행 좌측: 오라 사진
         _imageView.Dock = DockStyle.Fill;
+        _imageView.SizeMode = PictureBoxSizeMode.Zoom;
+        _imageView.BackColor = Color.Black;
         cell00.Controls.Add(_imageView);
 
-        // 1행 우측: 최근 세션 요약
         _historyLabel.Dock = DockStyle.Fill;
         cell01.Controls.Add(_historyLabel);
 
-        // 2행 좌측: Activity ~ Relaxation
-        activityLabel.Dock = DockStyle.Top;
+        // 우측 2행: Activity + Energy 세로 배치
+        var rightMid = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 4,
+            Margin = new Padding(0),
+            Padding = new Padding(0)
+        };
+        rightMid.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
+        rightMid.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+        rightMid.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
+        rightMid.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+        activityLabel.Dock = DockStyle.Fill;
         _activityChart.Dock = DockStyle.Fill;
-        cell10.Controls.Add(_activityChart);
-        cell10.Controls.Add(activityLabel);
-
-        // 2행 우측: Energy Level (차트)
-        energyChartLabel.Dock = DockStyle.Top;
+        energyChartLabel.Dock = DockStyle.Fill;
         _energyLevelChart.Dock = DockStyle.Fill;
-        cell11.Controls.Add(_energyLevelChart);
-        cell11.Controls.Add(energyChartLabel);
+        rightMid.Controls.Add(activityLabel, 0, 0);
+        rightMid.Controls.Add(_activityChart, 0, 1);
+        rightMid.Controls.Add(energyChartLabel, 0, 2);
+        rightMid.Controls.Add(_energyLevelChart, 0, 3);
+        cell11.Controls.Add(rightMid);
 
-        // 3행 좌측: Balance Diagram (radar)
         balanceRadarLabel.Dock = DockStyle.Top;
         _balanceRadarChart.Dock = DockStyle.Fill;
         cell20.Controls.Add(_balanceRadarChart);
         cell20.Controls.Add(balanceRadarLabel);
 
-        // 3행 우측: Balance Diagram (bar)
         balanceBarLabel.Dock = DockStyle.Top;
         _balanceBarChart.Dock = DockStyle.Fill;
         cell21.Controls.Add(_balanceBarChart);
         cell21.Controls.Add(balanceBarLabel);
 
-        // 4행 좌측: Vigor % Stability
         vigorLabel.Dock = DockStyle.Top;
         _vigorChart.Dock = DockStyle.Fill;
         cell30.Controls.Add(_vigorChart);
         cell30.Controls.Add(vigorLabel);
 
-        // 4행 우측: 색상 요약 + 세션 해석
         _colorSummaryLabel.Dock = DockStyle.Top;
         _interpretationLabel.Dock = DockStyle.Fill;
         var sessionRightLayout = new TableLayoutPanel
@@ -457,8 +487,8 @@ public partial class MainForm
         cell31.Controls.Add(sessionRightLayout);
 
         measureGrid.Controls.Add(cell00, 0, 0);
+        measureGrid.SetRowSpan(cell00, 2);
         measureGrid.Controls.Add(cell01, 1, 0);
-        measureGrid.Controls.Add(cell10, 0, 1);
         measureGrid.Controls.Add(cell11, 1, 1);
         measureGrid.Controls.Add(cell20, 0, 2);
         measureGrid.Controls.Add(cell21, 1, 2);
@@ -491,17 +521,24 @@ public partial class MainForm
         _mainTabs.TabPages.Add(pageHistory);
         _mainTabs.TabPages.Add(pageAnalysis);
 
-        _content.Padding = new Padding(12, 0, 12, 12);
-        _content.Controls.Add(_mainTabs);
-        _content.Controls.Add(_hintLabel);
-        _content.Controls.Add(_header);
+        _content.Padding = new Padding(12, 0, 8, 12);
+        // 헤더/힌트와 분리된 body — 최근 스펙트럼이 타이틀 옆에 붙지 않고 탭과 같은 높이
+        var contentBody = new Panel
+        {
+            Dock = DockStyle.Fill,
+            Padding = new Padding(0, 4, 0, 0)
+        };
+        contentBody.Controls.Add(_mainTabs);            // Fill
+        contentBody.Controls.Add(_recentSpectrumGroup); // Right (탭 옆, 헤더 아래)
+        _content.Controls.Add(contentBody);             // Fill
+        _content.Controls.Add(_hintLabel);              // Bottom
+        _content.Controls.Add(_header);                 // Top
 
         _sidebar.Padding = new Padding(12, 12, 12, 12);
         _sessionList.Visible = false;
-        // 아래→위: 채움, 네비게이터(최근 스펙트럼 바로 아래), 최근 스펙트럼, 고객정보, 메뉴, 제목
-        _sidebar.Controls.Add(_sessionList);
+        // 사이드바: 제목 → 메뉴 → 고객정보(검색) → 네비게이터(Fill, 세로 확장)
         _sidebar.Controls.Add(_navigatorGroup);
-        _sidebar.Controls.Add(_recentSpectrumGroup);
+        _sidebar.Controls.Add(_sessionList);
         _sidebar.Controls.Add(_customerGroup);
         _sidebar.Controls.Add(menuGrid);
         _sidebar.Controls.Add(_sidebarTitle);
