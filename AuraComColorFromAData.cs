@@ -1,8 +1,7 @@
 namespace AuraComNext;
 
 /// <summary>
-/// 오라컴 AURADATA.COLOR 산출 — DB 실측(ADATA 평균 → 1~7)로 검증됨.
-/// 표본 19건 대비 EstimateColorFromMean 일치율 100% (Tools/_aurarecon).
+/// 오라컴 AURADATA.COLOR 산출 — VirtualStore 실측 DB 140건 분포로 경계 확정.
 /// </summary>
 public static class AuraComColorFromAData
 {
@@ -20,23 +19,23 @@ public static class AuraComColorFromAData
         return sum / aData.Length;
     }
 
-    /// <summary>
-    /// 오라컴 COLOR 1~7.
-    /// 경계는 AuraComDB_origin + main AURADATA 실측 평균으로 고정.
-    /// </summary>
+    /// <summary>오라컴 COLOR 1~7 (ADATA 평균).</summary>
     public static int EstimateColor(byte[]? aData) => EstimateColorFromMean(Mean(aData));
 
+    /// <summary>
+    /// 오라컴 VirtualStore AuraComDB.mdb AURADATA 실측 클러스터 경계.
+    /// C1≤36.2 / C2∈[46.8,51.7] / C3∈[53.8,67.5] / C4∈[68.0,93.6] /
+    /// C5∈[96.1,103.8] / C6∈[104.5,134.2] / C7≥137.
+    /// </summary>
     public static int EstimateColorFromMean(double mean)
     {
-        // 실측: C1≤41.7, C3∈[62.7,64.3], C4∈[68.0,92.8], C5≈100.6, C6≈125.4
-        // C2·C7은 표본 없음 — 빈 구간을 균등 분할
-        if (mean < 42) return 1;
-        if (mean < 62) return 2;
-        if (mean < 66) return 3;
-        if (mean < 97) return 4;
-        if (mean < 113) return 5;
-        if (mean < 136) return 6;
-        return 7;
+        if (mean < 42) return 1;       // Red
+        if (mean < 52.7) return 2;     // Orange (…51.66 | 53.76…)
+        if (mean < 67.73) return 3;    // Yellow (…67.48 | 67.98…)
+        if (mean < 94.83) return 4;    // Green (…93.58 | 96.08…)
+        if (mean < 104.15) return 5;   // Blue (…103.84 | 104.46…)
+        if (mean < 135.61) return 6;   // Indigo (…134.18 | 137.04…)
+        return 7;                      // Violet
     }
 
     public static string ColorName(int colorCode)
@@ -71,5 +70,17 @@ public static class AuraComColorFromAData
             sum += d * d;
         }
         return Math.Sqrt(sum);
+    }
+
+    /// <summary>hex 100자 → 50바이트.</summary>
+    public static byte[]? ParseADataHex(string? hex)
+    {
+        if (string.IsNullOrWhiteSpace(hex)) return null;
+        hex = hex.Trim().Replace(" ", "");
+        if (hex.Length < 100) return null;
+        var a = new byte[50];
+        for (int i = 0; i < 50; i++)
+            a[i] = Convert.ToByte(hex.Substring(i * 2, 2), 16);
+        return a;
     }
 }

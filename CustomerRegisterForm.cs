@@ -120,8 +120,13 @@ public class CustomerRegisterForm : Form
             SelectComboText(_birthMonthCombo, bd.Month.ToString());
             SelectComboText(_birthDayCombo, bd.Day.ToString());
         }
+        // 음력이 명시되지 않으면 양력 기본
         if (info.BirthIsLunar) _lunarRadio.Checked = true;
-        else _solarRadio.Checked = true;
+        else
+        {
+            _solarRadio.Checked = true;
+            _lunarRadio.Checked = false;
+        }
 
         // 국가
         var code = string.IsNullOrWhiteSpace(info.Country) ? info.ZipCode : info.Country;
@@ -457,7 +462,8 @@ public class CustomerRegisterForm : Form
             Name = name,
             Gender = genderDb,
             BirthDate = birthDate,
-            BirthIsLunar = _lunarRadio.Checked,
+            // 음력 라디오가 켜진 경우만 음력. 미선택·양력 → 양력
+            BirthIsLunar = _lunarRadio.Checked && !_solarRadio.Checked,
             Mobile = JoinPhone(_mobilePrefixCombo.Text, _mobile1.Text, _mobile2.Text),
             Phone = "",
             Email = _emailText.Text.Trim(),

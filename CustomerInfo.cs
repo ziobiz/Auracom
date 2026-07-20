@@ -10,8 +10,8 @@ public class CustomerInfo
     public string Name { get; set; } = "";
     public string Gender { get; set; } = "";           // "남" / "녀" (DB)
     public string BirthDate { get; set; } = "";        // yyyy-MM-dd
-    /// <summary>true = 음력, false = 양력.</summary>
-    public bool BirthIsLunar { get; set; }
+    /// <summary>true = 음력. 미설정·미표기 시 기본값은 양력(false).</summary>
+    public bool BirthIsLunar { get; set; } = false;
     public string Phone { get; set; } = "";            // 사용 안 함(일반전화 제거). 하위호환용.
     public string Mobile { get; set; } = "";           // 휴대폰
     public string Email { get; set; } = "";

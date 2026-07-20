@@ -49,6 +49,12 @@ public partial class MainForm : Form
     private readonly Dictionary<string, int> _sessionToIndf = new();
     /// <summary>??? ????????????????? ??(?????????).</summary>
     private int? _currentCustomerNu;
+    /// <summary>현재 선택된 고객 생일이 음력인지 (MEMO/등록 정보).</summary>
+    private bool _currentCustomerBirthIsLunar;
+    /// <summary>현재 고객 윤달 여부 (미저장 시 false).</summary>
+    private bool _currentCustomerLeapMonth;
+    /// <summary>미저장 측정 ADATA (Balance A~E 차트용).</summary>
+    private byte[]? _pendingADataForCharts;
     /// <summary>\uace0\uac1d \ub4f1\ub85d \ud6c4 \ub0b4\ubc84\ud2b8\uc5d0 \uc774\ub984 \ud45c\uc2dc\uc6a9 (\uace0\uac1d\uc815\ubcf4\uc740 \uba54\ubaa8\ub9ac, \ub0b4\ubc84\ud2b8\ub294 DB \uc77d\uae30 \ub418\ub294 \ud2b9\uc131 \ub300\ucf1c).</summary>
     private readonly Dictionary<int, string> _customerDisplayNameCache = new();
     /// <summary>센서 통신 COM 포트.</summary>
@@ -61,6 +67,8 @@ public partial class MainForm : Form
     private string? _currentAuraImagePath;
     /// <summary>신규→측정 후 아직 저장하지 않은 센서 결과 (오라컴과 동일 흐름).</summary>
     private AuraComSensorProtocol.MeasureResult? _pendingMeasure;
+    /// <summary>오라컴과 동일: VfW 캡처 프레임 (뱅크 렌더 아님).</summary>
+    private Bitmap? _pendingCaptureBitmap;
     /// <summary>미저장 측정 미리보기 이미지 경로 (임시).</summary>
     private string? _pendingMeasureImagePath;
     private DateTime? _pendingMeasureAt;
@@ -405,15 +413,34 @@ public partial class MainForm : Form
     {
         try
         {
-            var saved = LoadDbPathFromConfig();
-            if (!string.IsNullOrEmpty(saved))
+            // 오라컴 실행 시 실제 기록이 쌓이는 VirtualStore DB를 최우선
+            var virtualStoreDb = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "VirtualStore", "Program Files (x86)", "BR System", "AuraCom 4.0", "AuraComDB.mdb");
+            if (File.Exists(virtualStoreDb))
             {
-                _dbPath = saved;
+                _dbPath = virtualStoreDb;
+                SaveDbPathToConfig(_dbPath);
                 return;
+            }
+
+            var saved = LoadDbPathFromConfig();
+            if (!string.IsNullOrEmpty(saved) && File.Exists(saved))
+            {
+                // 오래된 C:\AuraCom\AuraComDB.mdb(거의 비어 있음)는 VirtualStore보다 후순위
+                var isStaleInstallCopy = saved.Equals(@"C:\AuraCom\AuraComDB.mdb", StringComparison.OrdinalIgnoreCase);
+                if (!isStaleInstallCopy)
+                {
+                    _dbPath = saved;
+                    return;
+                }
             }
 
             var baseDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             var candidates = new List<string>();
+
+            if (File.Exists(@"C:\AuraCom\AuraComDB.mdb"))
+                candidates.Add(@"C:\AuraCom\AuraComDB.mdb");
 
             if (!string.IsNullOrEmpty(AuraComBasePath) && Directory.Exists(AuraComBasePath))
             {
@@ -3251,10 +3278,12 @@ public partial class MainForm : Form
             if (string.IsNullOrEmpty(info.Mobile)) info.Mobile = GetString(reader, "MOBILPH");
             if (string.IsNullOrEmpty(info.Country) && !string.IsNullOrEmpty(info.ZipCode))
                 info.Country = info.ZipCode;
-            // MEMO에 음력 표시가 있으면 복원
+            // MEMO에 음력이 명시된 경우만 음력. 없으면(양력 표기·미설정) 양력 기본
             var memoText = info.Note ?? "";
             info.BirthIsLunar = memoText.Contains("음력", StringComparison.Ordinal) ||
                                memoText.Contains("Lunar", StringComparison.OrdinalIgnoreCase);
+            // 윤달은 MEMO에 표기된 경우만
+            // (ApplyCustomerToUI에서 _currentCustomerLeapMonth 로 전달)
             if (info.Gender?.Trim().StartsWith("?", StringComparison.Ordinal) == true ||
                 string.Equals(info.Gender?.Trim(), "M", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(info.Gender?.Trim(), "Male", StringComparison.OrdinalIgnoreCase))
@@ -3344,10 +3373,15 @@ public partial class MainForm : Form
         _customerGenderText.Text = info.Gender ?? "";
         _customerBirthText.Text = info.BirthDate ?? "";
         _customerEmailText.Text = info.Email ?? "";
+        _currentCustomerBirthIsLunar = info.BirthIsLunar;
+        var memo = info.Note ?? "";
+        _currentCustomerLeapMonth = memo.Contains("윤달", StringComparison.Ordinal) ||
+                                    memo.Contains("Leap", StringComparison.OrdinalIgnoreCase);
         var phoneDisplay = info.Phone ?? "";
         if (!string.IsNullOrWhiteSpace(info.Mobile))
             phoneDisplay = string.IsNullOrEmpty(phoneDisplay) ? info.Mobile : $"{phoneDisplay}  /  {info.Mobile}";
         _customerPhoneText.Text = phoneDisplay;
+        RefreshCpaDashboard(info);
     }
 
     private CustomerInfo GetCustomerFromUI()
@@ -3357,6 +3391,7 @@ public partial class MainForm : Form
             Name = _customerNameText.Text.Trim(),
             Gender = _customerGenderText.Text.Trim(),
             BirthDate = _customerBirthText.Text.Trim(),
+            BirthIsLunar = _currentCustomerBirthIsLunar,
             Email = _customerEmailText.Text.Trim(),
             Phone = _customerPhoneText.Text.Trim(),
         };
@@ -3838,17 +3873,13 @@ public partial class MainForm : Form
             ShowMeasureContent();
             var fileName = Path.GetFileName(auraImagePath) ?? "";
 
-            // 오라컴 Data 원본이 있으면 그걸 표시 (재렌더로 덮어쓰지 않음)
+            // 오라컴과 동일: Data JPEG를 그대로 표시. ADATA로 다시 그리지 않음.
             var auraComPath = AuraComAuraRenderer.ResolveAuraComOriginalPath(fileName);
             if (!string.IsNullOrEmpty(auraComPath))
                 auraImagePath = auraComPath;
 
             _currentAuraImagePath = auraImagePath;
             UpdateSessionHeaderLabel(fileName);
-
-            // 오라컴 COM 라이브러리 원본은 유지. AURIC 측정(J000106 등)은 .adata로 재렌더해 미간 점 교정
-            if (!AuraComAuraRenderer.IsAuraComOriginalSession(fileName))
-                TryRerenderSessionImageFromAData(auraImagePath, fileName);
 
             int imgVer = ++_imageLoadVersion;
             _imageView.ImageLocation = null;
@@ -3929,39 +3960,10 @@ public partial class MainForm : Form
         }
     }
 
-    /// <summary>
-    /// 신규 측정 sidecar .adata로 JPEG 생성.
-    /// 오라컴 Data 원본 세션은 호출하지 않음 (UpdateAuraDisplay에서 차단).
-    /// </summary>
+    /// <summary>오라컴과 동일하게 Data JPEG를 그대로 쓰므로 ADATA 재렌더는 하지 않음.</summary>
     private void TryRerenderSessionImageFromAData(string auraImagePath, string fileName)
     {
-        try
-        {
-            if (AuraComAuraRenderer.IsAuraComOriginalSession(fileName))
-                return;
-
-            var adataPath = auraImagePath + ".adata";
-            if (!File.Exists(adataPath) && !string.IsNullOrEmpty(_dataDirectory))
-                adataPath = Path.Combine(_dataDirectory, fileName + ".adata");
-            if (!File.Exists(adataPath)) return;
-
-            var hex = File.ReadAllText(adataPath).Trim();
-            if (hex.Length < 100) return;
-            var aData = new byte[50];
-            for (int i = 0; i < 50; i++)
-                aData[i] = Convert.ToByte(hex.Substring(i * 2, 2), 16);
-
-            int color = AuraComColorFromAData.EstimateColor(aData);
-            var colorName = AuraComColorFromAData.ColorName(color);
-            AuraComAuraRenderer.SaveJpeg(auraImagePath, color, aData);
-
-            _sessionAnalyzedColor[fileName] = colorName;
-            _sessionColorValue[fileName] = color;
-            if (_sessionDisplayMap.TryGetValue(fileName, out var v))
-                _sessionDisplayMap[fileName] = (v.Date, v.Time, v.CustNu, colorName);
-            _energyBySession[fileName] = Math.Clamp((int)Math.Round(AuraComColorFromAData.Mean(aData)), 0, 100);
-        }
-        catch { }
+        // no-op — 뱅크/재렌더 금지
     }
 
     private void ApplySessionColorStatsToUi(string fileName, string colorName)
@@ -3972,7 +3974,7 @@ public partial class MainForm : Form
             $"Color\n- Warm: {warm:0}%\n- Cool: {cool:0}%\n- Neutral: {neutral:0}%\n- Session: {colorName}";
         _energyLevelBar.Value = Math.Clamp(energy, _energyLevelBar.Minimum, _energyLevelBar.Maximum);
         _energyLabel.Text = $"Energy ({energy} / 100)";
-        UpdateMeasureCharts(energy, warm, cool, neutral);
+        UpdateMeasureCharts(energy, warm, cool, neutral, fileName);
         _interpretationLabel.Text =
             $"Color\r\n- Session color: {colorName}\r\n- Energy: {energy}/100";
     }
@@ -4048,7 +4050,7 @@ public partial class MainForm : Form
             $"Color\n- Warm: {warmPct:0}%\n- Cool: {coolPct:0}%\n- Neutral: {neutralPct:0}%\n- Session: {shownColor}";
         _energyLevelBar.Value = Math.Clamp(energy, _energyLevelBar.Minimum, _energyLevelBar.Maximum);
         _energyLabel.Text = $"Energy ({energy} / 100)";
-        UpdateMeasureCharts(energy, warmPct, coolPct, neutralPct);
+        UpdateMeasureCharts(energy, warmPct, coolPct, neutralPct, name);
         _interpretationLabel.Text =
             $"Color\r\n- Session color: {shownColor}\r\n- Energy: {energy}/100";
 
@@ -4402,16 +4404,41 @@ public partial class MainForm : Form
             UpdateMeasureCharts(0, 0, 0, 0);
         }
     }
-    private void UpdateMeasureCharts(int energy, double warmPct, double coolPct, double neutralPct)
+    private void UpdateMeasureCharts(int energy, double warmPct, double coolPct, double neutralPct, string? sessionFileName = null)
     {
         try
         {
             float e = Math.Clamp(energy, 0, 100);
-            float w = (float)Math.Clamp(warmPct, 0, 100);
-            float c = (float)Math.Clamp(coolPct, 0, 100);
-            float n = (float)Math.Clamp(neutralPct, 0, 100);
-            float vigor = (float)(100 - Math.Abs(50 - energy));
-            float[] balanceValues = { w, c, n, e, vigor };
+            // AuraCom Balance A~E (화면 실측 확정식)
+            float[]? balanceFromAData = TryGetBalanceAtoE(sessionFileName);
+            float[] balanceValues;
+            if (balanceFromAData is { Length: >= 5 })
+            {
+                balanceValues = balanceFromAData;
+                int ava = 0;
+                var aData = TryLoadSessionADataBytes(sessionFileName);
+                if (aData != null) ava = AuraComBalanceFromAData.EnergyAva(aData);
+                if (_balanceValuesLabel != null)
+                    _balanceValuesLabel.Text =
+                        $"A~E: {balanceValues[0]:0} / {balanceValues[1]:0} / {balanceValues[2]:0} / {balanceValues[3]:0} / {balanceValues[4]:0}  ·  Ave {ava} (ADATA)";
+            }
+            else
+            {
+                // ADATA 없으면 기존 Warm/Cool/Neutral/Energy/Vigor (동일성 미확인 경로)
+                float w = (float)Math.Clamp(warmPct, 0, 100);
+                float c = (float)Math.Clamp(coolPct, 0, 100);
+                float n = (float)Math.Clamp(neutralPct, 0, 100);
+                float vigor = (float)(100 - Math.Abs(50 - energy));
+                balanceValues = new[] { w, c, n, e, vigor };
+                if (_balanceValuesLabel != null)
+                    _balanceValuesLabel.Text =
+                        $"A~E: {w:0}/{c:0}/{n:0}/{e:0}/{vigor:0} (fallback W/C/N — ADATA 없음)";
+            }
+
+            float vigorBar = balanceFromAData != null
+                ? (float)(100 - Math.Abs(50 - energy))
+                : (float)(100 - Math.Abs(50 - energy));
+
             var barColor = GetCurrentSessionDisplayColor();
             foreach (var panel in new[] { _energyLevelChart, _activityChart, _vigorChart, _balanceRadarChart, _balanceBarChart })
             {
@@ -4420,14 +4447,226 @@ public partial class MainForm : Form
             }
             _energyLevelChart.SetData(energy);
             _activityChart.SetData(energy);
-            _vigorChart.SetData((int)vigor);
+            _vigorChart.SetData((int)vigorBar);
             _balanceRadarChart.SetData(balanceValues);
             _balanceBarChart.SetData(balanceValues);
         }
         catch { }
     }
 
-    /// <summary>??? ??? ?? ?????????????????? ????RGB?????????</summary>
+    /// <summary>세션 ADATA 5채널 → AuraCom Balance A~E.</summary>
+    private float[]? TryGetBalanceAtoE(string? sessionFileName)
+    {
+        var aData = TryLoadSessionADataBytes(sessionFileName);
+        if (aData is not { Length: >= 50 }) return null;
+        return AuraComBalanceFromAData.BalanceAtoE(aData);
+    }
+
+    private byte[]? TryLoadSessionADataBytes(string? sessionFileName)
+    {
+        if (string.IsNullOrWhiteSpace(sessionFileName)) return null;
+        if (sessionFileName == "__pending__" && _pendingADataForCharts is { Length: >= 50 })
+            return _pendingADataForCharts;
+
+        var name = Path.GetFileName(sessionFileName);
+
+        // 1) sidecar .adata
+        foreach (var dir in new[] { _dataDirectory, @"C:\AuraCom\Data" })
+        {
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) continue;
+            var side = Path.Combine(dir, name + ".adata");
+            if (!File.Exists(side))
+            {
+                var basePath = Path.Combine(dir, Path.GetFileNameWithoutExtension(name));
+                side = basePath + ".adata";
+            }
+            if (File.Exists(side))
+            {
+                try
+                {
+                    var hex = File.ReadAllText(side).Trim();
+                    var parsed = AuraComColorFromAData.ParseADataHex(hex);
+                    if (parsed != null) return parsed;
+                }
+                catch { }
+            }
+        }
+
+        // 2) DB AURADATA
+        try
+        {
+            var connStr = GetDbConnectionString();
+            if (string.IsNullOrEmpty(connStr)) return null;
+            using var conn = new OleDbConnection(connStr);
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT ADATA FROM AURADATA WHERE FILENAME='" + name.Replace("'", "''") + "' AND STATE='Nor.'";
+            var o = cmd.ExecuteScalar();
+            if (o == null || o == DBNull.Value) return null;
+            return AuraComColorFromAData.ParseADataHex(o.ToString());
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>분석대시보드: CPA 성향·3색 (고객 성명·생년월일·양/음력).</summary>
+    private void BuildCpaAnalysisDashboard()
+    {
+        _tabAnalysis.Controls.Clear();
+        _tabAnalysis.Padding = new Padding(16);
+        _tabAnalysis.AutoScroll = true;
+
+        var title = new Label
+        {
+            Text = "CPA 분석 (성명 · 생년월일)",
+            Dock = DockStyle.Top,
+            Height = 36,
+            Font = new Font("Segoe UI", 12f, FontStyle.Bold),
+            ForeColor = Color.FromArgb(40, 70, 110),
+            Padding = new Padding(4, 8, 0, 0)
+        };
+
+        _cpaStatusLabel = new Label
+        {
+            Text = "고객을 선택하면 생년월일 기준으로 CPA 결과가 표시됩니다.",
+            Dock = DockStyle.Top,
+            Height = 28,
+            Font = new Font("Segoe UI", 9f),
+            ForeColor = Color.FromArgb(100, 120, 140),
+            Padding = new Padding(4, 0, 0, 0)
+        };
+
+        var grid = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            Height = 220,
+            ColumnCount = 4,
+            RowCount = 4,
+            Padding = new Padding(4),
+            BackColor = Color.White
+        };
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
+        for (int r = 0; r < 4; r++)
+            grid.RowStyles.Add(new RowStyle(SizeType.Percent, 25));
+
+        Label H(string t) => new Label
+        {
+            Text = t,
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleCenter,
+            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+            BackColor = Color.FromArgb(230, 236, 245),
+            BorderStyle = BorderStyle.FixedSingle
+        };
+        Label C(string t) => new Label
+        {
+            Text = t,
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleCenter,
+            Font = new Font("Segoe UI", 9.5f),
+            BorderStyle = BorderStyle.FixedSingle,
+            Margin = new Padding(0)
+        };
+
+        grid.Controls.Add(H("이름"), 0, 0);
+        _cpaNameLabel = C("—");
+        grid.SetColumnSpan(_cpaNameLabel, 3);
+        grid.Controls.Add(_cpaNameLabel, 1, 0);
+
+        grid.Controls.Add(H("생년월일"), 0, 1);
+        _cpaBirthLabel = C("—");
+        grid.SetColumnSpan(_cpaBirthLabel, 3);
+        grid.Controls.Add(_cpaBirthLabel, 1, 1);
+
+        grid.Controls.Add(H("Temperament"), 0, 2);
+        grid.Controls.Add(H("First Color"), 1, 2);
+        grid.Controls.Add(H("Second Color"), 2, 2);
+        grid.Controls.Add(H("Third Color"), 3, 2);
+
+        _cpaTendencyLabel = C("—");
+        _cpaFirstColorLabel = C("—");
+        _cpaSecondColorLabel = C("—");
+        _cpaThirdColorLabel = C("—");
+        grid.Controls.Add(_cpaTendencyLabel, 0, 3);
+        grid.Controls.Add(_cpaFirstColorLabel, 1, 3);
+        grid.Controls.Add(_cpaSecondColorLabel, 2, 3);
+        grid.Controls.Add(_cpaThirdColorLabel, 3, 3);
+
+        var legend = new Label
+        {
+            Text = "Tendency = Temperament\r\nIntellection = First Color  ·  Behavior = Second Color  ·  Foreknowledge = Third Color\r\n(CPA.exe와 동일 알고리즘 · CalendarLib.AstroCal)",
+            Dock = DockStyle.Top,
+            Height = 64,
+            Font = new Font("Segoe UI", 8.5f),
+            ForeColor = Color.FromArgb(90, 110, 130),
+            Padding = new Padding(4, 8, 0, 0)
+        };
+
+        _tabAnalysis.Controls.Add(legend);
+        _tabAnalysis.Controls.Add(grid);
+        _tabAnalysis.Controls.Add(_cpaStatusLabel);
+        _tabAnalysis.Controls.Add(title);
+    }
+
+    private void RefreshCpaDashboard(CustomerInfo? info)
+    {
+        if (_cpaNameLabel == null) return;
+        if (info == null || string.IsNullOrWhiteSpace(info.BirthDate))
+        {
+            _cpaNameLabel.Text = info?.Name ?? "—";
+            _cpaBirthLabel.Text = "—";
+            _cpaTendencyLabel.Text = "—";
+            _cpaFirstColorLabel.Text = "—";
+            _cpaSecondColorLabel.Text = "—";
+            _cpaThirdColorLabel.Text = "—";
+            ClearCpaColor(_cpaTendencyLabel);
+            ClearCpaColor(_cpaFirstColorLabel);
+            ClearCpaColor(_cpaSecondColorLabel);
+            ClearCpaColor(_cpaThirdColorLabel);
+            _cpaStatusLabel.Text = "생년월일이 없으면 CPA 분석을 할 수 없습니다. 고객 등록에서 생년월일·양/음력을 입력하세요.";
+            return;
+        }
+
+        var result = Cpa.CpaAnalyzer.AnalyzeCustomer(info, _currentCustomerLeapMonth);
+        if (result == null)
+        {
+            _cpaStatusLabel.Text = "CPA 분석 실패 — 생년월일 형식을 확인하세요.";
+            return;
+        }
+
+        var cal = info.BirthIsLunar ? "음력" : "양력";
+        _cpaNameLabel.Text = string.IsNullOrWhiteSpace(result.Name) ? "—" : result.Name;
+        _cpaBirthLabel.Text =
+            $"{info.BirthDate} ({cal})" +
+            (info.BirthIsLunar ? $" → 양력 {result.BirthSolarText}" : $" · 음력 {result.BirthLunarText}") +
+            $"  ·  {result.SexagenaryText}";
+        _cpaTendencyLabel.Text = result.Tendency;
+        ClearCpaColor(_cpaTendencyLabel);
+        SetCpaColorCell(_cpaFirstColorLabel, result.FirstColor, result.FirstColorEn, result.FirstRgb);
+        SetCpaColorCell(_cpaSecondColorLabel, result.SecondColor, result.SecondColorEn, result.SecondRgb);
+        SetCpaColorCell(_cpaThirdColorLabel, result.ThirdColor, result.ThirdColorEn, result.ThirdRgb);
+        _cpaStatusLabel.Text = "CPA 결과 (고객 성명·생년월일 기준)";
+    }
+
+    private static void SetCpaColorCell(Label lbl, string ko, string en, Color rgb)
+    {
+        lbl.Text = string.IsNullOrWhiteSpace(ko) ? en : $"{ko}\r\n({en})";
+        lbl.BackColor = rgb;
+        int luma = (int)(0.299 * rgb.R + 0.587 * rgb.G + 0.114 * rgb.B);
+        lbl.ForeColor = luma > 140 ? Color.Black : Color.White;
+    }
+
+    private static void ClearCpaColor(Label lbl)
+    {
+        lbl.BackColor = Color.White;
+        lbl.ForeColor = Color.FromArgb(40, 50, 60);
+    }
+
     private Color GetCurrentSessionDisplayColor()
     {
         var fileName = Path.GetFileName(_currentAuraImagePath ?? "");
@@ -4936,6 +5175,8 @@ public partial class MainForm : Form
     {
         _pendingMeasure = null;
         _pendingMeasureAt = null;
+        try { _pendingCaptureBitmap?.Dispose(); } catch { }
+        _pendingCaptureBitmap = null;
         if (!string.IsNullOrEmpty(_pendingMeasureImagePath))
         {
             try
@@ -4959,56 +5200,80 @@ public partial class MainForm : Form
         return dir;
     }
 
-    /// <summary>측정 결과를 임시 이미지로 홀리스틱뷰에만 표시 (아직 Data/네비에 저장하지 않음).</summary>
+    /// <summary>
+    /// 손바닥 센서 측정 결과를 홀리스틱에 표시.
+    /// 얼굴 카메라 캡처는 선택(실패해도 측정은 진행). 카메라 연동은 추후.
+    /// </summary>
     private void ShowPendingMeasureOnHolisticView(AuraComSensorProtocol.MeasureResult result)
     {
         ClearPendingMeasure();
         _pendingMeasure = result;
         _pendingMeasureAt = DateTime.Now;
 
+        var colorName = AuraComSensorProtocol.ColorName(result.EstimatedColor);
+        bool hasCameraFrame = false;
+
+        // 얼굴 카메라: 있으면 쓰고, 실패해도 오류로 측정을 막지 않음 (추후 개발)
+        if (AuraComMeasureImage.TryCapture(out var frame, out _) && frame != null)
+        {
+            _pendingCaptureBitmap = frame;
+            hasCameraFrame = true;
+        }
+        else
+        {
+            // 오라컴 InitPic=1: 실측 아우라 JPEG 뱅크에서 COLOR+ADATA 선택
+            _pendingCaptureBitmap = AuraComMeasureImage.RenderAuraFromSensor(
+                result.EstimatedColor, result.AData);
+        }
+
         var tempPath = Path.Combine(GetPendingMeasureFolder(), $"pending_{DateTime.UtcNow.Ticks}.jpg");
-        AuraComAuraRenderer.SaveJpeg(tempPath, result.EstimatedColor, result.AData);
+        if (_pendingCaptureBitmap != null)
+            AuraComMeasureImage.SaveCapturedFrame(tempPath, _pendingCaptureBitmap, out _);
         try { File.WriteAllText(tempPath + ".adata", result.ADataHex); } catch { }
         _pendingMeasureImagePath = tempPath;
 
-        var colorName = AuraComSensorProtocol.ColorName(result.EstimatedColor);
         int energy = Math.Clamp((int)Math.Round(result.Mean), 0, 100);
         GetWarmCoolNeutralForColor(colorName, out var warm, out var cool, out var neutral);
 
         _currentAuraImagePath = tempPath;
         ShowMeasureContent();
 
-        // 동기 표시 — 비동기 로드 전에 바로 보이게 (검은 화면 방지)
         try
         {
-            var preview = AuraComAuraRenderer.Render(result.EstimatedColor, result.AData);
-            var prev = _imageView.Image;
-            _imageView.Image = preview;
-            prev?.Dispose();
+            if (_pendingCaptureBitmap != null)
+            {
+                var preview = (Bitmap)_pendingCaptureBitmap.Clone();
+                var prev = _imageView.Image;
+                _imageView.Image = preview;
+                prev?.Dispose();
+            }
         }
         catch { }
 
-        // 파일 경로 로드는 생략(이미 Render로 표시). 센서 색이 이미지 분석으로 덮이지 않게 analyze=false.
         _sessionHeaderLabel.Text = $"미저장 측정 · {colorName} · {_pendingMeasureAt:HH:mm:ss}";
 
         _colorSummaryLabel.Text =
             $"Color\n- Warm: {warm:0}%\n- Cool: {cool:0}%\n- Neutral: {neutral:0}%\n- Session: {colorName} (sensor, unsaved)";
         _energyLevelBar.Value = Math.Clamp(energy, _energyLevelBar.Minimum, _energyLevelBar.Maximum);
         _energyLabel.Text = $"Energy ({energy} / 100)";
-        UpdateMeasureCharts(energy, warm, cool, neutral);
+        // 미저장 측정: ADATA가 메모리에 있음 → 임시 키로 채널 차트 반영
+        _pendingADataForCharts = result.AData;
+        UpdateMeasureCharts(energy, warm, cool, neutral, "__pending__");
+        _pendingADataForCharts = null;
         var ch = FormatChannelSummary(result.AData);
+        var imgNote = hasCameraFrame
+            ? "이미지: 얼굴 카메라 캡처"
+            : "이미지: 오라컴 아우라 뱅크 (InitPic, 센서 COLOR+ADATA)";
         _interpretationLabel.Text =
             "측정 완료 — 아직 저장되지 않았습니다.\r\n" +
             $"- 포트: {_portName}\r\n" +
             $"- COLOR: {result.EstimatedColor} ({colorName})\r\n" +
-            $"- ADATA mean: {result.Mean:F1} (오라컴 밴드: Red&lt;42 … Green&lt;97 …)\r\n" +
-            $"- 채널: {ch}\r\n\r\n" +
-            "손 위치를 바꾸면 mean·색이 달라집니다. 약한 신호도 버리지 않고 합산합니다.\r\n\r\n" +
-            "[저장]을 눌러 고객정보를 입력·저장하세요.";
-        _hintLabel.Text = "미저장 측정 — [저장]에서 고객정보와 함께 저장";
+            $"- ADATA mean: {result.Mean:F1}\r\n" +
+            $"- 채널: {ch}\r\n" +
+            $"- {imgNote}\r\n\r\n" +
+            "[저장]을 눌러 고객정보와 함께 저장하세요.";
+        _hintLabel.Text = hasCameraFrame ? "미저장 측정 — 카메라" : "미저장 측정 — 아우라";
 
-        // 고객이 이미 묶인 세션: 3선택 없이 동일 ID로 자동 저장
-        // 신규(고객 없음): 3선택 다이얼로그
         BeginInvoke(new Action(() =>
         {
             if (IsDisposed || _pendingMeasure == null) return;
@@ -5020,7 +5285,6 @@ public partial class MainForm : Form
             }
 
             if (!HandlePhotographAgainChoice()) return;
-            // 저장 없이/저장 후 다시 촬영 선택 시 연속 측정
             TryOpenSerialPort();
         }));
     }
@@ -5266,10 +5530,23 @@ public partial class MainForm : Form
             // 예전 삭제 목록에 같은 번호가 있으면 가려지므로 저장 전 해제
             ForgetDeletedSession(fileName);
 
-            AuraComAuraRenderer.SaveJpeg(savePath, result.EstimatedColor, result.AData);
+            // 카메라 프레임 또는 오라컴 InitPic 뱅크 JPEG 저장
+            Bitmap? disposable = null;
+            var frame = _pendingCaptureBitmap;
+            if (frame == null)
+            {
+                frame = disposable = AuraComMeasureImage.RenderAuraFromSensor(
+                    result.EstimatedColor, result.AData);
+            }
+            if (!AuraComMeasureImage.SaveCapturedFrame(savePath, frame, out var imgErr))
+            {
+                error = imgErr ?? "JPEG 저장 실패";
+                disposable?.Dispose();
+                return false;
+            }
+            disposable?.Dispose();
             _sessionPathCache[fileName] = savePath;
             try { File.WriteAllText(savePath + ".adata", result.ADataHex); } catch { }
-            AuraComAuraRenderer.RegisterRuntimeSample(fileName, result.EstimatedColor, result.AData, savePath);
 
             var colorName = AuraComSensorProtocol.ColorName(result.EstimatedColor);
             var colorCode = result.EstimatedColor;
@@ -5444,7 +5721,7 @@ public partial class MainForm : Form
             $"Color\n- Warm: {warm:0}%\n- Cool: {cool:0}%\n- Neutral: {neutral:0}%\n- Session: {colorName}";
         _energyLevelBar.Value = Math.Clamp(energy, _energyLevelBar.Minimum, _energyLevelBar.Maximum);
         _energyLabel.Text = $"Energy ({energy} / 100)";
-        UpdateMeasureCharts(energy, warm, cool, neutral);
+        UpdateMeasureCharts(energy, warm, cool, neutral, fileName);
         _interpretationLabel.Text =
             $"저장됨\r\n- 세션: {fileName}\r\n- 색: {colorName}\r\n- Energy: {energy}/100";
         _hintLabel.Text = FormatAuraHint(imagePath);

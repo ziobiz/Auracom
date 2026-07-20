@@ -5,11 +5,9 @@ using System.Drawing.Imaging;
 namespace AuraComNext;
 
 /// <summary>
-/// 오라컴 홀리스틱뷰 — <c>C:\AuraCom\Data</c> 실측 JPEG를 그대로 사용.
-/// <para>
-/// 같은 COLOR 뱅크에서 ADATA 최근접을 고르되, 머리 실루엣이 오라색으로 덮인
-/// 샘플(노란 얼굴+미간 구멍 등)은 제외합니다. 미간 회백 구멍만 실루엣 회색으로 메웁니다.
-/// </para>
+/// ?ㅻ씪而?InitPic ?꾩슦???대?吏 ?앹꽦.
+/// <c>C:\AuraCom\Data</c> ?ㅼ륫 JPEG 諭낇겕?먯꽌 ?쇱꽌 COLOR+ADATA??留욌뒗
+/// ?뚯깋 ?곷컲???ㅻ（??+ ?꾩슦??留??대?吏瑜??좏깮쨌??ν빀?덈떎.
 /// </summary>
 public static class AuraComAuraRenderer
 {
@@ -20,6 +18,23 @@ public static class AuraComAuraRenderer
     private static readonly Dictionary<int, List<BankSample>> BankByColor = new();
     private static bool _loaded;
 
+    /// <summary>諭낇겕 ?ㅼ떆 濡쒕뱶 (COLOR/?대?吏 濡쒖쭅 蹂寃???.</summary>
+    public static void ResetBank()
+    {
+        lock (Lock)
+        {
+            foreach (var kv in BankByColor)
+            {
+                foreach (var s in kv.Value)
+                {
+                    try { s.Image.Dispose(); } catch { }
+                }
+            }
+            BankByColor.Clear();
+            _loaded = false;
+        }
+    }
+
     private sealed class BankSample
     {
         public required Bitmap Image;
@@ -29,10 +44,10 @@ public static class AuraComAuraRenderer
         public double HueScore;
     }
 
-    public static void SaveJpeg(string path, int colorCode, byte[] aData, long jpegQuality = 90L)
+    public static void SaveJpeg(string path, int colorCode, byte[] aData, long jpegQuality = 75L)
     {
         using var bmp = Render(colorCode, aData);
-        SaveJpegBitmap(bmp, path, jpegQuality);
+        AuraComIjlJpeg.Save(path, bmp, out _);
     }
 
     public static Bitmap Render(int colorCode, byte[] aData)
@@ -53,14 +68,14 @@ public static class AuraComAuraRenderer
         }
 
         var dst = CloneBitmap(src);
-        SoftFixFaceHotspot(dst); // 미간 회백/시안 점만 (오라 색은 건드리지 않음)
+        SoftFixFaceHotspot(dst); // 誘멸컙 ?뚮갚/?쒖븞 ?먮쭔 (?ㅻ씪 ?됱? 嫄대뱶由ъ? ?딆쓬)
         ApplyADataIntensity(dst, aData);
         return dst;
     }
 
     /// <summary>
-    /// 오라컴 COM/테스트 라이브러리 세션(J000108~J000118)이면 true.
-    /// AURIC이 저장한 TESTCOM01(J000106) 등은 false — 재렌더·표시 교정 허용.
+    /// ?ㅻ씪而?COM/?뚯뒪???쇱씠釉뚮윭由??몄뀡(J000108~J000118)?대㈃ true.
+    /// AURIC????ν븳 TESTCOM01(J000106) ?깆? false ???щ젋?붋룻몴??援먯젙 ?덉슜.
     /// </summary>
     public static bool IsAuraComOriginalSession(string? fileName)
     {
@@ -105,7 +120,7 @@ public static class AuraComAuraRenderer
         return null;
     }
 
-    /// <summary>런타임 저장분을 뱅크에 넣지 않음 — AURIC 재렌더가 뱅크를 오염시키던 문제 방지.</summary>
+    /// <summary>?고?????λ텇??諭낇겕???ｌ? ?딆쓬 ??AURIC ?щ젋?붽? 諭낇겕瑜??ㅼ뿼?쒗궎??臾몄젣 諛⑹?.</summary>
     public static void RegisterRuntimeSample(string fileName, int colorCode, byte[] aData, string jpegPath)
     {
         // no-op
@@ -118,11 +133,15 @@ public static class AuraComAuraRenderer
             if (!BankByColor.TryGetValue(colorCode, out var list) || list.Count == 0)
                 return null;
 
-            // 색 순도·실루엣 상위권만 후보 (머리 전체가 오라색으로 찬 샘플 제외)
+            // COLOR ?쇰꺼怨??쎌???留욎븘????(Orange?몃뜲 Blue JPEG 怨좊Ⅴ??臾몄젣 諛⑹?)
+            // 媛숈? DB COLOR?쇰룄 InitPic JPEG ?ㅼ씠 ?욎뿬 ?덉쑝誘濡?hue ?곸쐞留??꾨낫
             double maxHue = list.Max(s => s.HueScore);
-            double hueFloor = Math.Max(0.20, maxHue * 0.40);
+            double hueFloor = Math.Max(0.18, maxHue * 0.40);
             var pure = list.Where(s => s.HueScore >= hueFloor).ToList();
-            if (pure.Count == 0) pure = list.OrderByDescending(s => s.HueScore).Take(Math.Max(1, list.Count / 2)).ToList();
+            if (pure.Count == 0)
+                pure = list.OrderByDescending(s => s.HueScore)
+                           .Take(Math.Max(1, (list.Count + 2) / 3))
+                           .ToList();
 
             BankSample? best = null;
             double bestDist = double.MaxValue;
@@ -131,11 +150,8 @@ public static class AuraComAuraRenderer
                 foreach (var s in pure)
                 {
                     if (s.AData is not { Length: >= 50 }) continue;
-                    int sampleColor = AuraComColorFromAData.EstimateColor(s.AData);
-                    if (sampleColor != colorCode) continue;
                     double d = AuraComColorFromAData.Distance(aData, s.AData);
-                    // 약간의 순도 보너스 (거리 동점이면 더 초록/해당색인 쪽)
-                    d -= s.HueScore * 800.0;
+                    // 嫄곕━ ?숈젏?대㈃ ?대떦 ???ㅼ씠 ??留욌뒗 履?                    d -= s.HueScore * 400.0;
                     if (d < bestDist)
                     {
                         bestDist = d;
@@ -152,8 +168,8 @@ public static class AuraComAuraRenderer
     }
 
     /// <summary>
-    /// 미간·이마의 회백/시안/회색 구멍을 얼굴 실루엣 회색으로 메움.
-    /// (노란 오라가 얼굴을 채운 채 미간만 회색 구멍인 아티팩트 제거)
+    /// 誘멸컙쨌?대쭏???뚮갚/?쒖븞/?뚯깋 援щ찉???쇨뎬 ?ㅻ（???뚯깋?쇰줈 硫붿?.
+    /// (?몃? ?ㅻ씪媛 ?쇨뎬??梨꾩슫 梨?誘멸컙留??뚯깋 援щ찉???꾪떚?⑺듃 ?쒓굅)
     /// </summary>
     private static void SoftFixFaceHotspot(Bitmap bmp)
     {
@@ -165,7 +181,7 @@ public static class AuraComAuraRenderer
             var buf = new byte[stride * Height];
             System.Runtime.InteropServices.Marshal.Copy(data.Scan0, buf, 0, buf.Length);
 
-            // 볼·턱 쪽 실루엣 회색 기준색
+            // cheek/chin silhouette grey reference
             float mr = 175, mg = 170, mb = 165;
             var refs = new List<(byte R, byte G, byte B)>(128);
             for (int y = 118; y <= 145; y++)
@@ -189,7 +205,7 @@ public static class AuraComAuraRenderer
                 mr = med.R; mg = med.G; mb = med.B;
             }
 
-            // 이마·미간 (조금 넓게)
+            // ?대쭏쨌誘멸컙 (議곌툑 ?볤쾶)
             const float cx = 160f, cy = 108f, rx = 22f, ry = 24f;
             for (int y = (int)(cy - ry); y <= (int)(cy + ry); y++)
             {
@@ -208,7 +224,6 @@ public static class AuraComAuraRenderer
                     float minc = Math.Min(r, Math.Min(g, b));
                     float sat = maxc <= 1e-3f ? 0f : (maxc - minc) / maxc;
 
-                    // 회백 구멍·시안 점·밝은 회색 타원
                     bool pale = lum > 160f && sat < 0.26f;
                     bool cyan = b > r + 22f && b > g + 5f && b > 130f && lum > 115f;
                     bool greyHole = lum is >= 150f and <= 210f && sat < 0.20f &&
@@ -232,8 +247,8 @@ public static class AuraComAuraRenderer
     }
 
     /// <summary>
-    /// 뱅크 품질: 오라 링의 해당색 + 머리 실루엣(회색) 유지.
-    /// 머리가 오라색으로 가득 찬 샘플(노란 얼굴+미간 구멍)은 강하게 감점.
+    /// 諭낇겕 ?덉쭏: ?ㅻ씪 留곸쓽 ?대떦??+ 癒몃━ ?ㅻ（???뚯깋) ?좎?.
+    /// 癒몃━媛 ?ㅻ씪?됱쑝濡?媛??李??섑뵆(?몃? ?쇨뎬+誘멸컙 援щ찉)? 媛뺥븯寃?媛먯젏.
     /// </summary>
     private static double ScoreHueMatch(Bitmap bmp, int colorCode)
     {
@@ -273,10 +288,14 @@ public static class AuraComAuraRenderer
             }
         }
 
-        double ring = ringN == 0 ? 0 : (ringMatch - ringClash * 1.3) / ringN;
+        double ring = ringN == 0 ? -0.5 : (ringMatch - ringClash * 1.3) / ringN;
+        // 留곸뿉 ?대떦 COLOR ?ㅼ씠 ?놁쑝硫??ㅻ（?ｋ쭔?쇰줈 ?듦낵?섏? 紐삵븯寃???        // (Blue JPEG媛 Orange 諭낇겕???욎씠???먯씤)
+        if (ringN >= 6 && ringMatch == 0)
+            ring = -1.0;
+
         double sil = headN == 0 ? 0 : (headGrey - headFlood * 1.6) / headN;
         double hotPen = headN == 0 ? 0 : faceHot / (double)headN;
-        return ring * 0.55 + sil * 0.55 - hotPen * 0.35;
+        return ring * 0.65 + sil * 0.45 - hotPen * 0.35;
     }
 
     private static bool IsColorMatch(Color p, int colorCode) => colorCode switch
@@ -342,7 +361,12 @@ public static class AuraComAuraRenderer
             if (_loaded) return;
             _loaded = true;
 
-            var colorOfFile = LoadSessionDisplayColors();
+            // ?ㅻ씪而?湲곗?: AURADATA.COLOR (SessionDisplay ?대쫫 ?쇰꺼蹂대떎 ?곗꽑)
+            var colorCodeOfFile = LoadAuraDataColorsFromDb();
+            var colorNameOfFile = colorCodeOfFile.Count == 0
+                ? LoadSessionDisplayColors()
+                : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var adataOfFile = LoadAuraDataBytesFromDb();
 
             for (int code = 1; code <= 7; code++)
             {
@@ -361,23 +385,36 @@ public static class AuraComAuraRenderer
                         if (!fn.StartsWith("J", StringComparison.OrdinalIgnoreCase)) continue;
                         if (fn.Contains('.')) continue;
 
-                        if (!colorOfFile.TryGetValue(fn, out var label)) continue;
-                        if (!label.Equals(name, StringComparison.OrdinalIgnoreCase)) continue;
-                        // AURIC 자체 저장분·오염된 재렌더는 뱅크 제외
+                        bool match;
+                        if (colorCodeOfFile.Count > 0)
+                            match = colorCodeOfFile.TryGetValue(fn, out var cc) && cc == code;
+                        else
+                            match = colorNameOfFile.TryGetValue(fn, out var label) &&
+                                    label.Equals(name, StringComparison.OrdinalIgnoreCase);
+                        if (!match) continue;
+
+                        // AURIC TESTCOM ?ㅼ뿼遺??쒖쇅
                         if (fn.StartsWith("J000106_", StringComparison.OrdinalIgnoreCase)) continue;
                         if (!seen.Add(path)) continue;
 
                         var bmp = TryLoad(path);
                         if (bmp == null) continue;
+
+                        byte[]? ad = null;
+                        if (adataOfFile.TryGetValue(fn, out var dbAd))
+                            ad = dbAd;
+                        else
+                            ad = TryLoadAData(path);
+
+                        // hue ???(?쇰꺼怨??ㅼ씠 ?ㅻⅨ) JPEG??諭낇겕?먯꽌 ?쒖쇅
                         double hue = ScoreHueMatch(bmp, code);
-                        // 머리 실루엣이 무너진·색이 어긋난 샘플 제외
-                        if (hue < 0.12) continue;
+                        if (hue < 0.20) continue;
 
                         list.Add(new BankSample
                         {
                             Image = bmp,
                             Path = path,
-                            AData = TryLoadAData(path),
+                            AData = ad,
                             IsPrimary = false,
                             HueScore = hue
                         });
@@ -399,7 +436,7 @@ public static class AuraComAuraRenderer
                         if (bmp == null) continue;
                         var file = Path.GetFileName(path);
                         double hue = ScoreHueMatch(bmp, code);
-                        if (hue < 0.12) continue;
+                        if (hue < 0.20) continue;
                         list.Add(new BankSample
                         {
                             Image = bmp,
@@ -416,6 +453,74 @@ public static class AuraComAuraRenderer
                 BankByColor[code] = list;
             }
         }
+    }
+
+    /// <summary>?ㅻ씪而댁씠 ?ㅼ젣 ?곕뒗 DB (VirtualStore ?곗꽑)?먯꽌 FILENAME?묬OLOR.</summary>
+    private static Dictionary<string, int> LoadAuraDataColorsFromDb()
+    {
+        var map = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var db in EnumerateAuraComDbPaths())
+        {
+            try
+            {
+                if (!File.Exists(db)) continue;
+                using var cn = new System.Data.OleDb.OleDbConnection(
+                    "Provider=Microsoft.Jet.OLEDB.4.0;Data Source=" + db + ";");
+                cn.Open();
+                using var cmd = cn.CreateCommand();
+                cmd.CommandText = "SELECT FILENAME, COLOR FROM AURADATA WHERE FILENAME IS NOT NULL";
+                using var r = cmd.ExecuteReader();
+                while (r.Read())
+                {
+                    var fn = Convert.ToString(r["FILENAME"])?.Trim();
+                    if (string.IsNullOrEmpty(fn)) continue;
+                    map[fn] = Convert.ToInt32(r["COLOR"]);
+                }
+            }
+            catch { /* Jet ?녾굅???좉? */ }
+        }
+        return map;
+    }
+
+    private static Dictionary<string, byte[]> LoadAuraDataBytesFromDb()
+    {
+        var map = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+        foreach (var db in EnumerateAuraComDbPaths())
+        {
+            try
+            {
+                if (!File.Exists(db)) continue;
+                using var cn = new System.Data.OleDb.OleDbConnection(
+                    "Provider=Microsoft.Jet.OLEDB.4.0;Data Source=" + db + ";");
+                cn.Open();
+                using var cmd = cn.CreateCommand();
+                cmd.CommandText = "SELECT FILENAME, ADATA FROM AURADATA WHERE FILENAME IS NOT NULL AND ADATA IS NOT NULL";
+                using var r = cmd.ExecuteReader();
+                while (r.Read())
+                {
+                    var fn = Convert.ToString(r["FILENAME"])?.Trim();
+                    if (string.IsNullOrEmpty(fn)) continue;
+                    var raw = r["ADATA"];
+                    byte[]? bytes = null;
+                    if (raw is byte[] b && b.Length >= 50)
+                        bytes = b.AsSpan(0, 50).ToArray();
+                    else
+                        bytes = AuraComColorFromAData.ParseADataHex(Convert.ToString(raw));
+                    if (bytes != null)
+                        map[fn] = bytes;
+                }
+            }
+            catch { }
+        }
+        return map;
+    }
+
+    private static IEnumerable<string> EnumerateAuraComDbPaths()
+    {
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        yield return Path.Combine(local, "VirtualStore", "Program Files (x86)", "BR System", "AuraCom 4.0", "AuraComDB.mdb");
+        yield return @"C:\AuraCom\AuraComDB.mdb";
+        yield return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "AuraComDB.mdb");
     }
 
     private static Dictionary<string, string> LoadSessionDisplayColors()
@@ -545,21 +650,5 @@ public static class AuraComAuraRenderer
         g.DrawImageUnscaled(src, 0, 0);
         return dst;
     }
-
-    private static void SaveJpegBitmap(Bitmap bmp, string path, long quality)
-    {
-        var dir = Path.GetDirectoryName(path);
-        if (!string.IsNullOrEmpty(dir))
-            Directory.CreateDirectory(dir);
-
-        ImageCodecInfo? jpeg = null;
-        foreach (var c in ImageCodecInfo.GetImageEncoders())
-        {
-            if (c.FormatID == ImageFormat.Jpeg.Guid) { jpeg = c; break; }
-        }
-        if (jpeg == null) { bmp.Save(path, ImageFormat.Jpeg); return; }
-        using var ep = new EncoderParameters(1);
-        ep.Param[0] = new EncoderParameter(Encoder.Quality, quality);
-        bmp.Save(path, jpeg, ep);
-    }
 }
+

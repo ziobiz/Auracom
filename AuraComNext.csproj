@@ -32,6 +32,10 @@
     <Content Include="Assets\**\*">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <Content Include="Native\ijl15.dll" Condition="Exists('Native\ijl15.dll')">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <TargetPath>ijl15.dll</TargetPath>
+    </Content>
   </ItemGroup>
 </Project>
 

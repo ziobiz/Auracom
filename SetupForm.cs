@@ -78,6 +78,32 @@ public class SetupForm : Form
                 break;
             }
         }
+
+        LoadVideoDrivers();
+    }
+
+    /// <summary>오라컴 CaptureDrvIndex — VfW 드라이버 목록.</summary>
+    private void LoadVideoDrivers()
+    {
+        _comboVideo.Items.Clear();
+        var drivers = AuraComVideoCapture.ListDrivers();
+        if (drivers.Count == 0)
+        {
+            _comboVideo.Items.Add("카메라 없음");
+            _comboVideo.SelectedIndex = 0;
+            return;
+        }
+
+        foreach (var d in drivers)
+            _comboVideo.Items.Add($"[{d.Index}] {d.Name}");
+
+        short saved = AuraComVideoCapture.LoadDriverIndex();
+        int sel = 0;
+        for (int i = 0; i < drivers.Count; i++)
+        {
+            if (drivers[i].Index == saved) { sel = i; break; }
+        }
+        _comboVideo.SelectedIndex = sel;
     }
 
     private void InitializeComponent()
@@ -212,10 +238,13 @@ public class SetupForm : Form
         _tabs.TabPages.Add(pageScreen);
 
         var pageSetting = new TabPage("통신");
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 5, Padding = new Padding(12) };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 4, Padding = new Padding(12) };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 140));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        for (int i = 0; i < 5; i++) layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
 
         layout.Controls.Add(new Label { Text = "타이머 설정", Anchor = AnchorStyles.Left }, 0, 0);
         _comboTimer = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
@@ -229,11 +258,18 @@ public class SetupForm : Form
         _comboPort.SelectedIndex = 0;
         layout.Controls.Add(_comboPort, 1, 1);
 
-        layout.Controls.Add(new Label { Text = "비디오 드라이버", Anchor = AnchorStyles.Left }, 0, 2);
+        layout.Controls.Add(new Label { Text = "캡처 장치 번호", Anchor = AnchorStyles.Left }, 0, 2);
         _comboVideo = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
         _comboVideo.Items.Add("카메라 미사용");
         _comboVideo.SelectedIndex = 0;
         layout.Controls.Add(_comboVideo, 1, 2);
+        layout.Controls.Add(new Label
+        {
+            Text = "오라컴 CaptureDrvIndex와 같습니다. 장치가 1개면 [0]만 선택하면 됩니다.",
+            Dock = DockStyle.Fill,
+            ForeColor = Color.FromArgb(90, 100, 120),
+            Font = new Font("Segoe UI", 8.25f)
+        }, 1, 3);
 
         pageSetting.Controls.Add(layout);
         _tabs.TabPages.Add(pageSetting);
@@ -524,6 +560,14 @@ public class SetupForm : Form
             else
                 SerialSettings.Save(PortName, TimerSeconds);
 
+            // 2b) 비디오 드라이버 (오라컴 CaptureDrvIndex)
+            if (_comboVideo.SelectedIndex >= 0)
+            {
+                var drivers = AuraComVideoCapture.ListDrivers();
+                if (drivers.Count > 0 && _comboVideo.SelectedIndex < drivers.Count)
+                    AuraComVideoCapture.SaveDriverIndex(drivers[_comboVideo.SelectedIndex].Index);
+            }
+
             // 3) 테마
             ApplyThemeIfSelected();
 
@@ -532,7 +576,8 @@ public class SetupForm : Form
 
             if (showMessage)
             {
-                var msg = $"설정을 적용했습니다.\r\n\r\n• 포트: {PortName}\r\n• 타이머: {TimerSeconds}초\r\n• 첫 화면: 슬롯 {SelectedFirstScreenSlot}";
+                var videoLabel = _comboVideo.SelectedItem?.ToString() ?? "-";
+                var msg = $"설정을 적용했습니다.\r\n\r\n• 포트: {PortName}\r\n• 타이머: {TimerSeconds}초\r\n• 비디오: {videoLabel}\r\n• 첫 화면: 슬롯 {SelectedFirstScreenSlot}";
                 MessageBox.Show(this, msg, "적용", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             return true;

@@ -1,10 +1,10 @@
-using System;
+ï»¿using System;
 using System.Drawing;
 
 namespace CalendarLib
 {
 	/// <summary>
-	/// Calendar¿¡ ´ëÇÑ ¿ä¾à ¼³¸íÀÔ´Ï´Ù.
+	/// Calendarì— ëŒ€í•œ ìš”ì•½ ì„¤ëª…ì…ë‹ˆë‹¤.
 	/// </summary>
 	public class AstroCal
 	{
@@ -49,61 +49,61 @@ namespace CalendarLib
 		}
 	
 	
-		private static _YMDHM P_U = new _YMDHM(1996,2,4,22,8);	// ±âÁØ ¾ç·Â - ÀÔÃá
-		private static _YMDHM M_U = new _YMDHM(1996,2,19,8,30);	// ±âÁØ À½·Â - 1996³â À½·Â 1¿ù 1ÀÏ ÇÕ»è ÀÏ½Ã 
+		private static _YMDHM P_U = new _YMDHM(1996,2,4,22,8);	// ê¸°ì¤€ ì–‘ë ¥ - ì…ì¶˜
+		private static _YMDHM M_U = new _YMDHM(1996,2,19,8,30);	// ê¸°ì¤€ ìŒë ¥ - 1996ë…„ ìŒë ¥ 1ì›” 1ì¼ í•©ì‚­ ì¼ì‹œ 
 
-		private static string[] _KWeekDay  = { "ÀÏ","¿ù","È­","¼ö","¸ñ","±İ","Åä" };
-		private static string[] _WeekDay   = { "ìí","êÅ","ûı","â©","ÙÊ","Ğİ","÷Ï" };
+		private static string[] _KWeekDay  = { "ì¼","ì›”","í™”","ìˆ˜","ëª©","ê¸ˆ","í† " };
+		private static string[] _WeekDay   = { "æ—¥","æœˆ","ç«","æ°´","æœ¨","ï¤Š","åœŸ" };
 
 		private static string[] _S28Day    = { 
-					"ÊÇ","ùñ","Àú","Û®","ãı","Ú­","Ñ¹","Ôà","éÚ","åü","úÈ","êË","ãø","Ûú",
-					"Ğ¥","´©","êÖ","ÙÛ","ù´","ÀÚ","ß³","ïÌ","Ğ¡","ê÷","àø","íå","ìÏ","Áø"
+					"è§’","äº¢","ì €","æˆ¿","å¿ƒ","å°¾","ç®•","æ–—","ç‰›","ï¦","è™›","å±","å®¤","å£",
+					"å¥","ëˆ„","èƒƒ","æ˜´","ç•¢","ì","ï¥«","äº•","é¬¼","ï§‰","æ˜Ÿ","å¼µ","ç¿¼","ì§„"
 		};
 
 		private static  string[]  _Month24Term  = {
-			"í¡õğ","éëâ©","ÌóöŞ","õğİÂ","ôèÙ¥","ÍÚéë",
-			"í¡ù¾","á³Ø»","ØÓğú","ù¾ò¸","á³ßô","ÓŞßô", 
-			"í¡õÕ","ô¥ßô","ÛÜÖÚ","õÕİÂ","ùÎÖÚ","ßÜË½",
-			"Ø¡ÔÏ","á³àä","ÓŞàä","ÔÏò¸","á³ùÎ","ÓŞùÎ","í¡õğ" 
+			"ï§·æ˜¥","é›¨æ°´","é©šèŸ„","æ˜¥åˆ†","æ·¸æ˜","ç©€é›¨",
+			"ï§·å¤","å°æ»¿","èŠ’ç¨®","å¤è‡³","å°æš‘","å¤§æš‘", 
+			"ï§·ç§‹","è™•æš‘","ç™½éœ²","ç§‹åˆ†","å¯’éœ²","éœœé™",
+			"ç«‹å†¬","å°é›ª","å¤§é›ª","å†¬è‡³","å°å¯’","å¤§å¯’","ï§·æ˜¥" 
 		};
 
 		private static  string[]  _KMonth24Term  = {
-			"ÀÔÃá","¿ì¼ö","°æÄ¨","ÃáºĞ","Ã»¸í","°î¿ì", 
-			"ÀÔÇÏ","¼Ò¸¸","¸ÁÁ¾","ÇÏÁö","¼Ò¼­","´ë¼­",
-			"ÀÔÃß","Ã³¼­","¹é·Î","ÃßºĞ","ÇÑ·Î","»ó°­",
-			"ÀÔµ¿","¼Ò¼³","´ë¼³","µ¿Áö","¼ÒÇÑ","´ëÇÑ","ÀÔÃá"
+			"ì…ì¶˜","ìš°ìˆ˜","ê²½ì¹©","ì¶˜ë¶„","ì²­ëª…","ê³¡ìš°", 
+			"ì…í•˜","ì†Œë§Œ","ë§ì¢…","í•˜ì§€","ì†Œì„œ","ëŒ€ì„œ",
+			"ì…ì¶”","ì²˜ì„œ","ë°±ë¡œ","ì¶”ë¶„","í•œë¡œ","ìƒê°•",
+			"ì…ë™","ì†Œì„¤","ëŒ€ì„¤","ë™ì§€","ì†Œí•œ","ëŒ€í•œ","ì…ì¶˜"
 		};
 
 		private static  string[] _SexAgenary  = {
-			"Ë£í­","ëàõä","Ü°ìÙ","ïËÙÖ","Ùæòã","ĞùŞÓ","ÌÒçí","ãôÚ±","ìóãé","Í¤ë·",
-			"Ë£âù","ëàú¤","Ü°í­","ïËõä","ÙæìÙ","ĞùÙÖ","ÌÒòã","ãôŞÓ","ìóçí","Í¤Ú±",
-			"Ë£ãé","ëàë·","Ü°âù","ïËú¤","Ùæí­","Ğùõä","ÌÒìÙ","ãôÙÖ","ìóòã","Í¤ŞÓ",
-			"Ë£çí","ëàÚ±","Ü°ãé","ïËë·","Ùæâù","Ğùú¤","ÌÒí­","ãôõä","ìóìÙ","Í¤ÙÖ",
-			"Ë£òã","ëàŞÓ","Ü°çí","ïËÚ±","Ùæãé","Ğùë·","ÌÒâù","ãôú¤","ìóí­","Í¤õä",
-			"Ë£ìÙ","ëàÙÖ","Ü°òã","ïËŞÓ","Ùæçí","ĞùÚ±","ÌÒãé","ãôë·","ìóâù","Í¤ú¤" 
+			"ç”²å­","ä¹™ä¸‘","ä¸™å¯…","ä¸å¯","æˆŠè¾°","å·±å·³","åºšåˆ","è¾›æœª","å£¬ç”³","ç™¸é…‰",
+			"ç”²æˆŒ","ä¹™äº¥","ä¸™å­","ä¸ä¸‘","æˆŠå¯…","å·±å¯","åºšè¾°","è¾›å·³","å£¬åˆ","ç™¸æœª",
+			"ç”²ç”³","ä¹™é…‰","ä¸™æˆŒ","ä¸äº¥","æˆŠå­","å·±ä¸‘","åºšå¯…","è¾›å¯","å£¬è¾°","ç™¸å·³",
+			"ç”²åˆ","ä¹™æœª","ä¸™ç”³","ä¸é…‰","æˆŠæˆŒ","å·±äº¥","åºšå­","è¾›ä¸‘","å£¬å¯…","ç™¸å¯",
+			"ç”²è¾°","ä¹™å·³","ä¸™åˆ","ä¸æœª","æˆŠç”³","å·±é…‰","åºšæˆŒ","è¾›äº¥","å£¬å­","ç™¸ä¸‘",
+			"ç”²å¯…","ä¹™å¯","ä¸™è¾°","ä¸å·³","æˆŠåˆ","å·±æœª","åºšç”³","è¾›é…‰","å£¬æˆŒ","ç™¸äº¥" 
 		};
 
         private static string[] _Tendency = {
-			"ÙÊ1Çü","ÙÊ2Çü","ûı1Çü","ûı2Çü","÷Ï1Çü","÷Ï2Çü","Ğİ1Çü","Ğİ2Çü","â©1Çü","â©2Çü"
+			"ëª©1í˜•","ëª©2í˜•","í™”1í˜•","í™”2í˜•","í† 1í˜•","í† 2í˜•","ê¸ˆ1í˜•","ê¸ˆ2í˜•","ìˆ˜1í˜•","ìˆ˜2í˜•"
 		};
 
         private static string[][] _ColorIdx = {
-            new string[] {"ú¤","í­","õä","ìÙ","ÙÖ","òã","ŞÓ","çí","Ú±","ãé","ë·","âù"},
-            new string[] {"çí","ŞÓ","òã","ÙÖ","ìÙ","õä","í­","ú¤","âù","ë·","ãé","Ú±"},
-            new string[] {"ìÙ","ÙÖ","òã","ŞÓ","çí","Ú±","ãé","ë·","âù","ú¤","í­","õä"},
-            new string[] {"ë·","ãé","Ú±","çí","ŞÓ","òã","ÙÖ","ìÙ","õä","í­","ú¤","âù"},
-            new string[] {"ìÙ","ÙÖ","òã","ŞÓ","çí","Ú±","ãé","ë·","âù","ú¤","í­","õä"},
-            new string[] {"ë·","ãé","Ú±","çí","ŞÓ","òã","ÙÖ","ìÙ","õä","í­","ú¤","âù"},
-            new string[] {"ŞÓ","çí","Ú±","ãé","ë·","âù","ú¤","í­","õä","ìÙ","ÙÖ","òã"},
-            new string[] {"í­","ú¤","âù","ë·","ãé","Ú±","çí","ŞÓ","òã","ÙÖ","ìÙ","õä"},
-            new string[] {"ãé","ë·","âù","ú¤","í­","õä","ìÙ","ÙÖ","òã","ŞÓ","çí","Ú±"},
-            new string[] {"ÙÖ","ìÙ","õä","í­","ú¤","âù","ë·","ãé","Ú±","çí","ŞÓ","òã"}
+            new string[] {"äº¥","å­","ä¸‘","å¯…","å¯","è¾°","å·³","åˆ","æœª","ç”³","é…‰","æˆŒ"},
+            new string[] {"åˆ","å·³","è¾°","å¯","å¯…","ä¸‘","å­","äº¥","æˆŒ","é…‰","ç”³","æœª"},
+            new string[] {"å¯…","å¯","è¾°","å·³","åˆ","æœª","ç”³","é…‰","æˆŒ","äº¥","å­","ä¸‘"},
+            new string[] {"é…‰","ç”³","æœª","åˆ","å·³","è¾°","å¯","å¯…","ä¸‘","å­","äº¥","æˆŒ"},
+            new string[] {"å¯…","å¯","è¾°","å·³","åˆ","æœª","ç”³","é…‰","æˆŒ","äº¥","å­","ä¸‘"},
+            new string[] {"é…‰","ç”³","æœª","åˆ","å·³","è¾°","å¯","å¯…","ä¸‘","å­","äº¥","æˆŒ"},
+            new string[] {"å·³","åˆ","æœª","ç”³","é…‰","æˆŒ","äº¥","å­","ä¸‘","å¯…","å¯","è¾°"},
+            new string[] {"å­","äº¥","æˆŒ","é…‰","ç”³","æœª","åˆ","å·³","è¾°","å¯","å¯…","ä¸‘"},
+            new string[] {"ç”³","é…‰","æˆŒ","äº¥","å­","ä¸‘","å¯…","å¯","è¾°","å·³","åˆ","æœª"},
+            new string[] {"å¯","å¯…","ä¸‘","å­","äº¥","æˆŒ","é…‰","ç”³","æœª","åˆ","å·³","è¾°"}
         };
 
         private static string[] _Color = {
-			"¿À·»Áö(ÁÖÈ«)", "°ñµå(±İ»ö)", "¿¤·ç¿ì(³ë¶û)", "ÀÎµğ°í(³²»ö)",
-            "¸¶Á¨Å¸(ÀÚÈ«)", "ºí·ç(ÆÄ¶õ»ö)", "ºí·ç±×¸°(Ã»·Ï)", "·¹µå(»¡°­)",
-            "±×¸°(³ì»ö)", "¹ÙÀÌ¿Ã·¿(º¸¶ó)", "ÅÍÄâÀÌÁî(ÇÏ´Ã»ö)", "ÇÎÅ©(ºĞÈ«»ö)"
+			"ì˜¤ë Œì§€(ì£¼í™)", "ê³¨ë“œ(ê¸ˆìƒ‰)", "ì—˜ë£¨ìš°(ë…¸ë‘)", "ì¸ë””ê³ (ë‚¨ìƒ‰)",
+            "ë§ˆì  íƒ€(ìí™)", "ë¸”ë£¨(íŒŒë€ìƒ‰)", "ë¸”ë£¨ê·¸ë¦°(ì²­ë¡)", "ë ˆë“œ(ë¹¨ê°•)",
+            "ê·¸ë¦°(ë…¹ìƒ‰)", "ë°”ì´ì˜¬ë ›(ë³´ë¼)", "í„°ì½°ì´ì¦ˆ(í•˜ëŠ˜ìƒ‰)", "í•‘í¬(ë¶„í™ìƒ‰)"
         };
         private static Color[] _ColorRGB = {
 			Color.Orange, Color.Gold, Color.Yellow, Color.Indigo,
@@ -122,9 +122,9 @@ namespace CalendarLib
 
 		//////////////////////////////////////////////////////////
 		//
-		// ÀÔÃá ½ÃÁ¡¿¡¼­ 24 Àı±âÀÇ ½ÃÁ¡±îÁöÀÇ ±æÀÌ (ºĞ) 
-		// yearmin  = 525948.75;	- ½ÇÁ¦ 1³â ±æÀÌ (ºĞ)
-		// yearmini = 525949;		- ±Ù»çÄ¡ (¿ÀÂ÷ 3456³â¿¡ 1ÀÏ)
+		// ì…ì¶˜ ì‹œì ì—ì„œ 24 ì ˆê¸°ì˜ ì‹œì ê¹Œì§€ì˜ ê¸¸ì´ (ë¶„) 
+		// yearmin  = 525948.75;	- ì‹¤ì œ 1ë…„ ê¸¸ì´ (ë¶„)
+		// yearmini = 525949;		- ê·¼ì‚¬ì¹˜ (ì˜¤ì°¨ 3456ë…„ì— 1ì¼)
 /*
 		private static int[]  _SOLAR_LAT = 
 		{ 
@@ -212,6 +212,7 @@ namespace CalendarLib
                 }
             }
 
+            if (findNo < 0) return "";
             return (_Color[findNo]);
         }
         public Color GetColorRGB(int TendType, String colorIdx)
@@ -231,6 +232,7 @@ namespace CalendarLib
                 }
             }
 
+            if (findNo < 0) return Color.Gray;
             return (_ColorRGB[findNo]);
         }
 		/////////////////////////////////////////////////////////////////////////////
@@ -241,7 +243,7 @@ namespace CalendarLib
 
 		}
 
-		// Æ¯Á¤¿ù ¸¶Áö¸· ÀÏÀÚ ±¸ÇÏ±â
+		// íŠ¹ì •ì›” ë§ˆì§€ë§‰ ì¼ì êµ¬í•˜ê¸°
 		public int	LastDayMonth(int year, int month)
 		{
 			int	day = 31;
@@ -260,7 +262,7 @@ namespace CalendarLib
 			return (day);
 		}
 
-		// ¿äÀÏ ±¸ÇÏ±â Use P_U - ±âÁØ 
+		// ìš”ì¼ êµ¬í•˜ê¸° Use P_U - ê¸°ì¤€ 
 		public int GetWeekDay(int syear, int smonth, int sday)
 		{
 			int	d = GetDay2YMD(syear,smonth,sday,P_U.Year,P_U.Mon,P_U.Day);
@@ -273,7 +275,7 @@ namespace CalendarLib
 		}
 
 
-		//	yearÀÇ 1¿ù 1ÀÏºÎÅÍ yearÀÇ month¿ù, dayÀÏ±îÁöÀÇ ³¯¼ö°è»ê
+		//	yearì˜ 1ì›” 1ì¼ë¶€í„° yearì˜ monthì›”, dayì¼ê¹Œì§€ì˜ ë‚ ìˆ˜ê³„ì‚°
 		public int	DaysInYear(int year, int month, int day)
 		{
 			int	i, e = 0;
@@ -295,7 +297,7 @@ namespace CalendarLib
 			return (e + day);
 		}
 
-		//	y1,m1,d1ÀÏºÎÅÍ y2,m2,d2±îÁöÀÇ ÀÏ¼ö °è»ê 
+		//	y1,m1,d1ì¼ë¶€í„° y2,m2,d2ê¹Œì§€ì˜ ì¼ìˆ˜ ê³„ì‚° 
 		public int	GetDay2YMD(int y1, int m1, int d1, int y2, int m2, int d2)
 		{
 			int	p1,p2,p1n,pp1,pp2,pr,dis,ppp1,ppp2;
@@ -363,7 +365,7 @@ namespace CalendarLib
 			return dis;
 		}
 		
-		//	Æ¯Á¡½ÃÁ¡¿¡¼­ Æ¯Á¤½ÃÁ¡±îÁöÀÇ ½Ã - ºÎÈ£ÁÖÀÇ
+		//	íŠ¹ì ì‹œì ì—ì„œ íŠ¹ì •ì‹œì ê¹Œì§€ì˜ ì‹œ - ë¶€í˜¸ì£¼ì˜
 		public int  GetHour2YMDHM(int uy, int umm, int ud, int uh, int umin, int y1, int mo1, int d1, int h1, int mm1)
 		{	
 			long	t = GetMin2YMDHM(uy, umm, ud, uh, umin, y1, mo1, d1, h1, mm1);
@@ -374,7 +376,7 @@ namespace CalendarLib
 		}
 
 
-		//	Æ¯Á¡½ÃÁ¡¿¡¼­ Æ¯Á¤½ÃÁ¡±îÁöÀÇ ºĞ - ºÎÈ£ÁÖÀÇ
+		//	íŠ¹ì ì‹œì ì—ì„œ íŠ¹ì •ì‹œì ê¹Œì§€ì˜ ë¶„ - ë¶€í˜¸ì£¼ì˜
 		public long	GetMin2YMDHM(int uy, int umm, int ud, int uh, int umin, int y1, int mo1, int d1, int h1, int mm1)
 		{	
 			long	dispday, t;
@@ -386,8 +388,8 @@ namespace CalendarLib
 		}
 
 		/////////////////////////////////////////////////////////////////////////////////
-		//	1996³â 2¿ù 4ÀÏ 22½Ã 8ºĞºÎÅÍ tminºĞ ¶³¾îÁø ³¯ÀÚ¿Í ½Ã°£À» ±¸ÇÏ´Â ÇÁ·Î½ÃÁ®
-		//	Æ¯Á¤½ÃÁ¡(udate)À¸·ÎºÎÅÍ tminºĞ ¶³¾îÁø ³¯Â¥¸¦ ±¸ÇÏ´Â ÇÁ·Î½ÃÁ®
+		//	1996ë…„ 2ì›” 4ì¼ 22ì‹œ 8ë¶„ë¶€í„° tminë¶„ ë–¨ì–´ì§„ ë‚ ìì™€ ì‹œê°„ì„ êµ¬í•˜ëŠ” í”„ë¡œì‹œì ¸
+		//	íŠ¹ì •ì‹œì (udate)ìœ¼ë¡œë¶€í„° tminë¶„ ë–¨ì–´ì§„ ë‚ ì§œë¥¼ êµ¬í•˜ëŠ” í”„ë¡œì‹œì ¸
 
 		public _YMDHM GetDateByMin(long tmin)
 		{
@@ -487,7 +489,7 @@ namespace CalendarLib
 			return D_YMD;
 		}
 
-		// 28¼ö ±¸ÇÏ±â  Use P_U 
+		// 28ìˆ˜ êµ¬í•˜ê¸°  Use P_U 
 		public int Get28Star(int syear, int smonth, int sday)
 		{	
 			int	d;
@@ -503,10 +505,10 @@ namespace CalendarLib
 		}
 
 		/////////////////////////////////////////////////////////////////////////////
-		// solor - ±×·¹°í¸®·Â ³â¿ùÀÏ½ÃºĞ
-		// so60  - 60³âÀÇ ¹è¼ö, so60year
-		// so60year,so60month,so60day,so60hour - 60°£ÁöÀÇ ¹øÈ£
-		// ±×·¹°í¸®·Â ³â¿ùÀÏ½ÃºĞ --->  60³âÀÇ ¹è¼ö,¼¼Â÷,¿ù°Ç(ÅÂ¾ç·Â),ÀÏÁø,½ÃÁÖ
+		// solor - ê·¸ë ˆê³ ë¦¬ë ¥ ë…„ì›”ì¼ì‹œë¶„
+		// so60  - 60ë…„ì˜ ë°°ìˆ˜, so60year
+		// so60year,so60month,so60day,so60hour - 60ê°„ì§€ì˜ ë²ˆí˜¸
+		// ê·¸ë ˆê³ ë¦¬ë ¥ ë…„ì›”ì¼ì‹œë¶„ --->  60ë…„ì˜ ë°°ìˆ˜,ì„¸ì°¨,ì›”ê±´(íƒœì–‘ë ¥),ì¼ì§„,ì‹œì£¼
 
 		public _YMDHM SolartoSolar60(_YMDHM S_TM)
 		{
@@ -523,13 +525,13 @@ namespace CalendarLib
 			displ2min = GetMin2YMDHM(P_U.Year,P_U.Mon, P_U.Day, P_U.Hour, P_U.Min, soloryear, solormonth, solorday, solorhour, solormin);
 			displ2day = GetDay2YMD(P_U.Year, P_U.Mon, P_U.Day, soloryear, solormonth, solorday);
 
-			so60 =  (int)(displ2min / 525949);		// ¹«ÀÎ³â(1996)ÀÔÃá½ÃÁ¡ºÎÅÍ ÇØ´çÀÏ½Ã±îÁö °æ°ú³â¼ö
+			so60 =  (int)(displ2min / 525949);		// ë¬´ì¸ë…„(1996)ì…ì¶˜ì‹œì ë¶€í„° í•´ë‹¹ì¼ì‹œê¹Œì§€ ê²½ê³¼ë…„ìˆ˜
 			if(displ2min >= 0) so60 = so60 + 1;
 
 			so60year = -1 * (so60 % 60);
 			so60year = so60year + 12;
 			if(so60year < 0)  so60year = so60year + 60;
-			if(so60year > 59) so60year = so60year - 60;		// ³âÁÖ ±¸ÇÔ ³¡
+			if(so60year > 59) so60year = so60year - 60;		// ë…„ì£¼ êµ¬í•¨ ë
 
 			monthmin100 = (int)(displ2min % 525949);
 			monthmin100 = 525949 - monthmin100;
@@ -537,7 +539,7 @@ namespace CalendarLib
 			if(monthmin100 <  0) monthmin100 = monthmin100 + 525949;
 			if(monthmin100 >= 525949) monthmin100 = monthmin100 - 525949;
 
-			so60month = 1;	// ¹«ÀÇ¹Ì.... ±×³É ¿¡·¯ Á¦°Ô
+			so60month = 1;	// ë¬´ì˜ë¯¸.... ê·¸ëƒ¥ ì—ëŸ¬ ì œê²Œ
 			for(i = 0; i <= 11; i++) 
 			{
 				j = i * 2 ;
@@ -549,7 +551,7 @@ namespace CalendarLib
 			t = t % 5;
 			t = t * 12 + 2 + i;
 
-			so60month = t;		//	¿ùÁÖ ±¸ÇÔ ³¡
+			so60month = t;		//	ì›”ì£¼ êµ¬í•¨ ë
 			if (so60month > 59) so60month = so60month - 60;
 
 			so60day = displ2day % 60;
@@ -557,7 +559,7 @@ namespace CalendarLib
 			so60day = so60day + 7;
 
 			if (so60day < 0) so60day = so60day + 60;
-			if (so60day > 59) so60day = so60day - 60;		// ÀÏÁÖ ±¸ÇÔ ³¡
+			if (so60day > 59) so60day = so60day - 60;		// ì¼ì£¼ êµ¬í•¨ ë
 			if ( (solorhour == 0) ||  ((solorhour==1) && (solormin < 30)) ) i = 0;
 			if ( ((solorhour == 1) && (solormin >= 30)) || (solorhour == 2) ||  ((solorhour == 3) && (solormin < 30)) ) i = 1;
 			if ( ((solorhour == 3) && (solormin >= 30 )) || (solorhour == 4) || ((solorhour == 5) && (solormin < 30 )) ) i = 2;
@@ -580,7 +582,7 @@ namespace CalendarLib
 			t = so60day % 10;
 			t = t % 5;
 			t = t * 12 + i;
-			so60hour = t;	//	½ÃÁÖ ±¸ÇÔ ³¡
+			so60hour = t;	//	ì‹œì£¼ êµ¬í•¨ ë
 
 			SOL60.NM    = so60;
 			SOL60.Year  = so60year;
@@ -596,7 +598,7 @@ namespace CalendarLib
 		}
 
 		//
-		// ±×·¹°í¸®·Â ³â¿ùÀÏ½ÃºĞ --> ÇØ´çÀÏÀÚ°¡ µé¾îÀÖ´Â ½ÃÀÛÀı±â,Áß±â,´ÙÀ½Àı±â
+		// ê·¸ë ˆê³ ë¦¬ë ¥ ë…„ì›”ì¼ì‹œë¶„ --> í•´ë‹¹ì¼ìê°€ ë“¤ì–´ìˆëŠ” ì‹œì‘ì ˆê¸°,ì¤‘ê¸°,ë‹¤ìŒì ˆê¸°
 		// Get IMG,MID,OUT   ret S24  
 
 		public _YMDHM Solor24Term(_YMDHM S_TM, out _YMDHM IMG, out _YMDHM MID, out _YMDHM OUT)
@@ -643,7 +645,7 @@ namespace CalendarLib
 
 		// //////////////////////////////////////////////////////////////////////////////////////////////////
 		//
-		//  ¹ÌÁöÀÇ °¢µµ¸¦ 0~360µµ ÀÌ³»·Î ¸¸µë
+		//  ë¯¸ì§€ì˜ ê°ë„ë¥¼ 0~360ë„ ì´ë‚´ë¡œ ë§Œë“¬
 
 		public double degreelow(double d)
 		{
@@ -666,36 +668,36 @@ namespace CalendarLib
 	
 
 		// /////////////////////////////////////
-		// ÅÂ¾çÈ²°æ°ú ´ŞÈ²°æÀÇ Â÷ÀÌ
-		// ÇÕ»è(0),  ¸Á(180)
+		// íƒœì–‘í™©ê²½ê³¼ ë‹¬í™©ê²½ì˜ ì°¨ì´
+		// í•©ì‚­(0),  ë§(180)
 
 		public double moonsundegree(double day)
 		{
 			double	sl,smin,sminangle,sd,sreal,ml,mmin,mminangle,msangle,msdangle,md,mreal;
 
-			//  1996³â ±âÁØ
-			sl = day * 0.98564736 + 278.956807;									//	Æò±Õ È²°æ 
-			smin = 282.869498 + 0.00004708 * day;								//	±ÙÀÏÁ¡ È²°æ
-			sminangle = Math.PI * (sl-smin) / 180;								//	±ÙÁ¡ÀÌ°¢
-			sd = 1.919 * Math.Sin(sminangle) + 0.02 * Math.Sin(2 * sminangle);	//	È²°æÂ÷
-			sreal = degreelow(sl + sd);											//	ÁøÈ²°æ
+			//  1996ë…„ ê¸°ì¤€
+			sl = day * 0.98564736 + 278.956807;									//	í‰ê·  í™©ê²½ 
+			smin = 282.869498 + 0.00004708 * day;								//	ê·¼ì¼ì  í™©ê²½
+			sminangle = Math.PI * (sl-smin) / 180;								//	ê·¼ì ì´ê°
+			sd = 1.919 * Math.Sin(sminangle) + 0.02 * Math.Sin(2 * sminangle);	//	í™©ê²½ì°¨
+			sreal = degreelow(sl + sd);											//	ì§„í™©ê²½
 
-			ml = 27.836584 + 13.17639648 * day;									//	Æò±ÕÈ²°æ
-			mmin = 280.425774 + 0.11140356 * day;								//	±ÙÁöÁ¡ È²°æ
-			mminangle = Math.PI * (ml - mmin) / 180;							//	±ÙÁ¡ÀÌ°¢
-			msangle = 202.489407 - 0.05295377 * day;							//	±³Á¡È²°æ
-			msdangle = Math.PI * (ml - msangle) / 180;							//	±³Á¡ÀÌ°¢
+			ml = 27.836584 + 13.17639648 * day;									//	í‰ê· í™©ê²½
+			mmin = 280.425774 + 0.11140356 * day;								//	ê·¼ì§€ì  í™©ê²½
+			mminangle = Math.PI * (ml - mmin) / 180;							//	ê·¼ì ì´ê°
+			msangle = 202.489407 - 0.05295377 * day;							//	êµì í™©ê²½
+			msdangle = Math.PI * (ml - msangle) / 180;							//	êµì ì´ê°
 			md = 5.068889 * Math.Sin(mminangle) + 0.146111 * Math.Sin(2 * mminangle) + 0.01 * Math.Sin(3 * mminangle)
-				- 0.238056 * Math.Sin(sminangle) - 0.087778 * Math.Sin(mminangle + sminangle)	//	È²°æÂ÷
+				- 0.238056 * Math.Sin(sminangle) - 0.087778 * Math.Sin(mminangle + sminangle)	//	í™©ê²½ì°¨
 				+ 0.048889 * Math.Sin(mminangle - sminangle) - 0.129722 * Math.Sin(2 * msdangle)
 				- 0.011111 * Math.Sin(2 * msdangle - mminangle) - 0.012778 * Math.Sin(2 * msdangle + mminangle);
-			mreal = degreelow(ml + md);															//	ÁøÈ²°æ
+			mreal = degreelow(ml + md);															//	ì§„í™©ê²½
 
 			return (degreelow(mreal - sreal));
 		}
 
 		// /////////////////////////////////////////////////////////
-		//	syear,smonth,sdayÀÇ ÀüÈÄ ÇÕ»èÀÏ½Ã, ¸ÁÀÏ½Ã ¹× ÇÕ»èÀÏ½Ã 
+		//	syear,smonth,sdayì˜ ì „í›„ í•©ì‚­ì¼ì‹œ, ë§ì¼ì‹œ ë° í•©ì‚­ì¼ì‹œ 
 		//  Get M_I, M_M, M_O
 		public	void GetLunarFirst(_YMDHM S_TM, out _YMDHM M_I, out _YMDHM M_M, out _YMDHM M_O)
 		{
@@ -803,8 +805,8 @@ namespace CalendarLib
 			
 			}
 
-			d = GetDay2YMD(M_I.Year,M_I.Mon,M_I.Day, 1995,12,31); // À½·Â ÃÊÇÏ·ç
-			d = d + 12; //À½·Â 12ÀÏ
+			d = GetDay2YMD(M_I.Year,M_I.Mon,M_I.Day, 1995,12,31); // ìŒë ¥ ì´ˆí•˜ë£¨
+			d = d + 12; //ìŒë ¥ 12ì¼
 			de = moonsundegree(d);
 
 			while (de < 166.5)
@@ -835,7 +837,7 @@ namespace CalendarLib
 		}
 
 		//
-		// ±×·¹°í¸®·Â ³â¿ùÀÏ --> ÅÂÀ½ÅÂ¾ç·Â ³â,¿ù,ÀÏ, Æò/À±, ´ë/¼Ò
+		// ê·¸ë ˆê³ ë¦¬ë ¥ ë…„ì›”ì¼ --> íƒœìŒíƒœì–‘ë ¥ ë…„,ì›”,ì¼, í‰/ìœ¤, ëŒ€/ì†Œ
 		// Get L_U
 		public _YMDHM SolortoLunar(int solyear, int solmon, int solday, _YMDHM T_U)
 		{
@@ -903,7 +905,7 @@ namespace CalendarLib
 			{
 				WRK_U = GetDateByMin(2880, M_I.Year, M_I.Mon, M_I.Day, M_I.Hour, M_I.Min);
 
-				// Àç±Í ÇÔ¼ö ?????
+				// ì¬ê·€ í•¨ìˆ˜ ?????
 				L_M2 = SolortoLunar(WRK_U.Year, WRK_U.Mon, WRK_U.Day, L_M);
 
 				L_M2.Day = L_M.Mon - 1;
@@ -945,7 +947,7 @@ namespace CalendarLib
 		}
 
 		//
-		// ±×·¹°í¸®·Â ³â¿ùÀÏ --> ÅÂÀ½ÅÂ¾ç·Â ³â,¿ù,ÀÏ, Æò/À±, ´ë/¼Ò
+		// ê·¸ë ˆê³ ë¦¬ë ¥ ë…„ì›”ì¼ --> íƒœìŒíƒœì–‘ë ¥ ë…„,ì›”,ì¼, í‰/ìœ¤, ëŒ€/ì†Œ
 		// Get L_U
 		public _YMDHM SolortoLunar(int solyear, int solmon, int solday)
 		{
@@ -1014,7 +1016,7 @@ namespace CalendarLib
 			{
 				WRK_U = GetDateByMin(2880, M_I.Year, M_I.Mon, M_I.Day, M_I.Hour, M_I.Min);
 
-				// Àç±Í ÇÔ¼ö ?????
+				// ì¬ê·€ í•¨ìˆ˜ ?????
 				L_M2 = SolortoLunar(WRK_U.Year, WRK_U.Mon, WRK_U.Day);
 
 				L_M2.Day = L_M.Mon - 1;
@@ -1056,7 +1058,7 @@ namespace CalendarLib
 		}
 		
 		//
-		// ÅÂÀ½ÅÂ¾ç·Â ³â¿ùÀÏ,Æò/À± --> ±×·¹°í¸®·Â ³â¿ùÀÏ
+		// íƒœìŒíƒœì–‘ë ¥ ë…„ì›”ì¼,í‰/ìœ¤ --> ê·¸ë ˆê³ ë¦¬ë ¥ ë…„ì›”ì¼
 		//
 		public _YMDHM LunartoSolar(int lyear, int lmonth, int lday, bool moonyun)
 		{
@@ -1097,7 +1099,7 @@ namespace CalendarLib
 
 			if( (lyear == L_M.Year) && (lmonth == L_M.Mon) )
 			{
-				// Æò´Ş,À±´Ş
+				// í‰ë‹¬,ìœ¤ë‹¬
 				tmin = -1440 * lday + 10;
 				S_M = GetDateByMin(tmin, T_M.Year, T_M.Mon, T_M.Day,0,0);
 
@@ -1115,7 +1117,7 @@ namespace CalendarLib
 			}
 			else
 			{
-				//	Áß±â°¡ µÎ¹øµç ´ŞÀÇ ÀüÈÄ
+				//	ì¤‘ê¸°ê°€ ë‘ë²ˆë“  ë‹¬ì˜ ì „í›„
 				L_M = SolortoLunar(T_O.Year, T_O.Mon, T_O.Day, L_M);	// HJK
 
 				if( (L_M.Year == lyear) && (lmonth == L_M.Mon) )

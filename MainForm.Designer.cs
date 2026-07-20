@@ -52,6 +52,14 @@ public partial class MainForm
     /// <summary>첫 화면(홈): NEW 클릭 시 및 시작 시 표시.</summary>
     private Panel _measureWelcomePanel = null!;
     private PictureBox _measureWelcomeImage = null!;
+    private Label _cpaNameLabel = null!;
+    private Label _cpaBirthLabel = null!;
+    private Label _cpaTendencyLabel = null!;
+    private Label _cpaFirstColorLabel = null!;
+    private Label _cpaSecondColorLabel = null!;
+    private Label _cpaThirdColorLabel = null!;
+    private Label _cpaStatusLabel = null!;
+    private Label _balanceValuesLabel = null!;
     private MeasureChartPanel _balanceRadarChart = null!;
     private MeasureChartPanel _energyLevelChart = null!;
     private MeasureChartPanel _activityChart = null!;
@@ -330,8 +338,17 @@ public partial class MainForm
         _activityChart = new MeasureChartPanel { Dock = DockStyle.Top, Height = 50, Tag = "Activity", BackColor = Color.White };
         var energyChartLabel = new Label { Text = "Energy Level", Dock = DockStyle.Top, Height = 22, Font = new Font("Segoe UI", 9f, FontStyle.Bold), ForeColor = Color.FromArgb(60, 90, 120), Padding = new Padding(8, 4, 0, 0) };
         _energyLevelChart = new MeasureChartPanel { Dock = DockStyle.Top, Height = 60, Tag = "EnergyLevel", BackColor = Color.White };
-        var balanceRadarLabel = new Label { Text = "Balance Diagram (radar)", Dock = DockStyle.Top, Height = 22, Font = new Font("Segoe UI", 9f, FontStyle.Bold), ForeColor = Color.FromArgb(60, 90, 120), Padding = new Padding(8, 4, 0, 0) };
+        var balanceRadarLabel = new Label { Text = "Balance Diagram (radar) — A~E", Dock = DockStyle.Top, Height = 22, Font = new Font("Segoe UI", 9f, FontStyle.Bold), ForeColor = Color.FromArgb(60, 90, 120), Padding = new Padding(8, 4, 0, 0) };
         _balanceRadarChart = new MeasureChartPanel { Dock = DockStyle.Top, Height = 120, Tag = "BalanceRadar", BackColor = Color.White };
+        _balanceValuesLabel = new Label
+        {
+            Text = "A~E: —",
+            Dock = DockStyle.Top,
+            Height = 22,
+            Font = new Font("Segoe UI", 8.5f),
+            ForeColor = Color.FromArgb(80, 100, 130),
+            Padding = new Padding(8, 0, 0, 0)
+        };
 
         _colorSummaryLabel = new Label
         {
@@ -456,8 +473,9 @@ public partial class MainForm
         cell11.Controls.Add(rightMid);
 
         balanceRadarLabel.Dock = DockStyle.Top;
-        _balanceRadarChart.Dock = DockStyle.Fill;
+        _balanceValuesLabel.Dock = DockStyle.Top;
         cell20.Controls.Add(_balanceRadarChart);
+        cell20.Controls.Add(_balanceValuesLabel);
         cell20.Controls.Add(balanceRadarLabel);
 
         balanceBarLabel.Dock = DockStyle.Top;
@@ -516,7 +534,7 @@ public partial class MainForm
         var pageMeasure = new TabPage("홀리스틱뷰") { Controls = { _tabMeasure } };
         var pageHistory = new TabPage("스펙트럼기록") { Controls = { _tabHistory } };
         var pageAnalysis = new TabPage("분석대시보드") { Controls = { _tabAnalysis } };
-        _tabAnalysis.Controls.Add(new Label { Text = "분석대시보드 (홀리스틱뷰 탭과 동일한 분석)", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Font = new Font("Segoe UI", 11f), ForeColor = Color.FromArgb(100, 120, 140) });
+        BuildCpaAnalysisDashboard();
         _mainTabs.TabPages.Add(pageMeasure);
         _mainTabs.TabPages.Add(pageHistory);
         _mainTabs.TabPages.Add(pageAnalysis);
