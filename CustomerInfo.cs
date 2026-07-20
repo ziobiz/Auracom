@@ -15,9 +15,10 @@ public class CustomerInfo
     public string Phone { get; set; } = "";            // 사용 안 함(일반전화 제거). 하위호환용.
     public string Mobile { get; set; } = "";           // 휴대폰
     public string Email { get; set; } = "";
-    /// <summary>ISO 국가코드 (예: KR). Zip 대신 사용.</summary>
+    /// <summary>ISO 국가코드 (예: KR).</summary>
     public string Country { get; set; } = "";
-    public string ZipCode { get; set; } = "";          // DB ZIPCODE 슬롯 — 국가코드와 동기화
+    /// <summary>우편번호 (한국 zonecode 등). 국가코드와 별도.</summary>
+    public string ZipCode { get; set; } = "";
     public string Address { get; set; } = "";
     public string AddressDetail { get; set; } = "";
     public string Height { get; set; } = "";          // cm

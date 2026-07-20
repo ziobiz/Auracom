@@ -240,11 +240,22 @@ public partial class MainForm : Form
     public void RefreshTheme()
     {
         ApplyCurrentTheme();
+        RefreshBrandFooter();
+    }
+
+    /// <summary>하단 브랜드/저작권 문구 갱신.</summary>
+    public void RefreshBrandFooter()
+    {
+        if (_hintLabel == null) return;
+        _hintLabel.Text = BrandConfig.GetFooterText();
     }
 
     private void ApplyCurrentTheme()
     {
-        var c = ThemeConfig.GetColors(ThemeConfig.GetCurrentTheme());
+        var theme = ThemeConfig.GetCurrentTheme();
+        var c = ThemeConfig.GetColors(theme);
+        var holistic = ThemeConfig.UsesHolisticCharts(theme);
+
         _sidebar.BackColor = c.SidebarBackColor;
         _content.BackColor = c.ContentBackColor;
         _header.BackColor = c.HeaderBackColor;
@@ -263,12 +274,16 @@ public partial class MainForm : Form
         _tabMeasure.BackColor = c.ContentBackColor;
         _tabHistory.BackColor = c.ContentBackColor;
         _tabAnalysis.BackColor = c.ContentBackColor;
+        _tabAiAnalysis.BackColor = c.ContentBackColor;
+        _tabIntelligentAnalysis.BackColor = c.ContentBackColor;
         _measureWelcomePanel.BackColor = c.WelcomePanelBackColor;
         _analysisTitle.ForeColor = c.SidebarTitleForeColor;
         _colorSummaryLabel.ForeColor = c.LabelForeColor;
         _energyLabel.ForeColor = c.LabelForeColor;
         _interpretationLabel.ForeColor = c.LabelForeColor;
         _historyLabel.ForeColor = c.LabelForeColor;
+        if (_historyCards != null)
+            _historyCards.BackColor = c.ChartBackColor;
         _hintLabel.ForeColor = c.HintForeColor;
         foreach (var b in new[] { _btnNew, _btnFind, _btnSetup, _btnPrint, _btnAura, _btnSelf, _btnSave, _btnExit })
         {
@@ -276,13 +291,126 @@ public partial class MainForm : Form
             b.ForeColor = c.ButtonMenuForeColor;
         }
         _historyThumbnails.BackColor = c.WelcomePanelBackColor;
+
+        ApplyHolisticChartLayout(holistic, c.ChartBackColor);
+        ApplyHolisticDashboardLayout(ThemeConfig.UsesHolisticDashboard(theme));
+
         foreach (Control control in _analysisPanel.Controls)
         {
             if (control is Label lbl && control != _analysisTitle && control != _colorSummaryLabel && control != _energyLabel && control != _interpretationLabel && control != _historyLabel)
                 lbl.ForeColor = c.LabelForeColor;
-            if (control is MeasureChartPanel chart)
-                chart.BackColor = c.ChartBackColor;
         }
+
+        RefreshBrandFooter();
+    }
+
+    /// <summary>홀리스틱뷰 대시보드(샘플 4열) ↔ 기존 분석 그리드 전환.</summary>
+    private void ApplyHolisticDashboardLayout(bool useDashboard)
+    {
+        if (_classicMeasureGrid != null)
+            _classicMeasureGrid.Visible = !useDashboard;
+        if (_holisticDashboardHost != null)
+        {
+            _holisticDashboardHost.Visible = useDashboard;
+            if (useDashboard)
+            {
+                _holisticDashboardHost.BringToFront();
+                try { _holisticDashboardHost.SyncAuraFrom(_imageView); } catch { }
+                try { RefreshHolisticDashboardFromCurrentSession(); } catch { }
+            }
+        }
+        if (_sessionHeaderLabel != null)
+            _sessionHeaderLabel.Visible = !useDashboard; // 대시보드는 자체 헤더 사용
+        if (useDashboard && _hintLabel != null)
+            RefreshBrandFooter(); // 하단: 브랜드 저작권 문구
+    }
+
+    /// <summary>현재 세션 수치를 대시보드 스켈레톤에 바인딩 (2단계에서 확장).</summary>
+    private void RefreshHolisticDashboardFromCurrentSession()
+    {
+        if (_holisticDashboardHost == null || !_holisticDashboardHost.Visible) return;
+        var fileName = Path.GetFileName(_currentAuraImagePath ?? "");
+        var balance = TryGetBalanceAtoE(fileName);
+        int energy = 63;
+        if (!string.IsNullOrEmpty(fileName) && _energyBySession.TryGetValue(fileName, out var e))
+            energy = e;
+        else if (_energyLevelBar != null)
+            energy = _energyLevelBar.Value;
+
+        var snap = new HolisticDashboard.HolisticDashboardModels.DashboardSnapshot
+        {
+            EnergyLevel = energy,
+            CognitiveStability = Math.Clamp(energy + 17, 0, 100),
+            EmotionalStability = Math.Clamp(energy + 12, 0, 100),
+            Sympathetic = Math.Clamp(55 + (100 - energy) / 4, 0, 100),
+            Parasympathetic = Math.Clamp(energy - 1, 0, 100),
+            Dopamine = 40,
+            Serotonin = 30,
+            Gaba = 10,
+            Cytokines = 20,
+            SessionStateText = "Session State: (Homeost Zone)",
+            Biomarkers = HolisticDashboard.Components.BiomarkerCardListPanel.DefaultItems()
+        };
+        if (balance is { Length: >= 5 })
+        {
+            snap.Balance.A = balance[0];
+            snap.Balance.B = balance[1];
+            snap.Balance.C = balance[2];
+            snap.Balance.D = balance[3];
+            snap.Balance.E = balance[4];
+            var aData = TryLoadSessionADataBytes(fileName);
+            if (aData != null)
+                snap.Balance.Ave = AuraComBalanceFromAData.EnergyAva(aData);
+        }
+        else
+        {
+            // 샘플 기본값 (ANN 13:37:23 계열)
+            snap.Balance.A = 76; snap.Balance.B = 83; snap.Balance.C = 64;
+            snap.Balance.D = 64; snap.Balance.E = 65; snap.Balance.Ave = 80;
+        }
+        _holisticDashboardHost.SyncAuraFrom(_imageView);
+        try
+        {
+            var header = !string.IsNullOrEmpty(fileName)
+                ? GetSessionHeaderText(fileName)
+                : (_sessionHeaderLabel?.Text ?? "");
+            if (!string.IsNullOrWhiteSpace(header))
+                _holisticDashboardHost.SetSessionHeader(header);
+        }
+        catch { }
+        _holisticDashboardHost.BindSnapshot(snap);
+    }
+
+    /// <summary>홀리스틱뷰 테마 ↔ 평면 테마에 따라 차트/카드/도넛 전환.</summary>
+    private void ApplyHolisticChartLayout(bool holistic, Color chartBack)
+    {
+        if (_historyCards != null)
+            _historyCards.Visible = holistic;
+        if (_historyLabel != null)
+            _historyLabel.Visible = !holistic;
+
+        if (_warmCoolDonut != null)
+            _warmCoolDonut.Visible = holistic;
+
+        void Walk(Control root)
+        {
+            foreach (Control child in root.Controls)
+            {
+                if (child is MeasureChartPanel chart)
+                {
+                    chart.UseHolisticStyle = holistic;
+                    chart.BackColor = chartBack;
+                    chart.Invalidate();
+                }
+                if (child.HasChildren)
+                    Walk(child);
+            }
+        }
+
+        if (_analysisPanel != null)
+            Walk(_analysisPanel);
+
+        try { UpdateHistoryLabel(); } catch { }
     }
 
     private bool EnsureSerialConfigured()
@@ -1932,6 +2060,7 @@ public partial class MainForm : Form
         Add(AuraComUiMessages.NavDelete, "NavCustomerDelete");
         Add(AuraComUiMessages.NavMeasureMode, "NavMeasureMode");
         Add(AuraComUiMessages.NavAdjustInformation, "NavEditCustomer");
+        Add(AuraComUiMessages.NavCpaAnalysis, "NavCpaAnalysis");
         Add(AuraComUiMessages.NavShowAuraRecords, "NavSpectrumRecord");
         Add(AuraComUiMessages.NavRevivalOfAuraData, "NavRestoreAuraData");
     }
@@ -1956,6 +2085,9 @@ public partial class MainForm : Form
                 break;
             case "NavEditCustomer":
                 NavigatorMenuEditCustomer(tag.CustNu, tag.Prefix);
+                break;
+            case "NavCpaAnalysis":
+                NavigatorMenuCpaAnalysis(tag.CustNu, tag.Prefix);
                 break;
             case "NavSpectrumRecord":
                 NavigatorMenuSpectrumRecord(tag.CustNu, tag.Prefix);
@@ -2364,7 +2496,10 @@ public partial class MainForm : Form
         CustomerInfo? info = id is int n ? TryLoadCustomerFromDatabase(n) : null;
         info ??= GetCustomerFromUI();
         if (string.IsNullOrWhiteSpace(info.Name) && !string.IsNullOrWhiteSpace(prefix))
-            info.Name = prefix!;
+        {
+            var dn = GetPrefixDisplayName(prefix);
+            info.Name = !string.IsNullOrWhiteSpace(dn) ? dn : prefix!;
+        }
 
         using var f = new CustomerRegisterForm(info);
         if (f.ShowDialog(this) != DialogResult.OK || f.Result == null) return;
@@ -2373,9 +2508,34 @@ public partial class MainForm : Form
 
         if (id is int custId && custId > 0)
         {
-            if (TryUpdateCustomerInDatabase(custId, updated))
+            var existing = TryLoadCustomerFromDatabase(custId);
+            bool saved;
+            if (existing != null)
+                saved = TryUpdateCustomerInDatabase(custId, updated);
+            else
+            {
+                // DB에 없으면 INSERT 후 고객 메뉴에도 나타나도록
+                saved = TryInsertCustomerInDatabase(updated, out var newId, out var errMsg);
+                if (saved)
+                {
+                    _currentCustomerNu = newId;
+                    custId = newId;
+                    if (!string.IsNullOrWhiteSpace(_boundCustomerPrefix))
+                        TryAppendCustomerPrefix(_boundCustomerPrefix, updated.Name ?? "");
+                }
+                else if (!string.IsNullOrWhiteSpace(errMsg))
+                {
+                    MessageBox.Show(this, errMsg, AuraComUiMessages.NavigatorTitle,
+                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+            }
+
+            if (saved)
             {
                 _customerDisplayNameCache[custId] = updated.Name ?? "";
+                if (!_customerToSessions.ContainsKey(custId))
+                    _customerToSessions[custId] = new List<string>();
                 LoadNavigatorTree();
             }
             else
@@ -2384,6 +2544,61 @@ public partial class MainForm : Form
                     AppUiLanguage.T("고객 정보 저장에 실패했습니다.", "Failed to save customer information."),
                     AuraComUiMessages.NavigatorTitle, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
+        }
+        else if (!string.IsNullOrWhiteSpace(updated.Name))
+        {
+            // CustNu 없이 이름만 있는 경우 — DB 등록
+            if (TryInsertCustomerInDatabase(updated, out var newId, out var errMsg))
+            {
+                _currentCustomerNu = newId;
+                _customerDisplayNameCache[newId] = updated.Name ?? "";
+                _customerToSessions[newId] = new List<string>();
+                if (!string.IsNullOrWhiteSpace(prefix))
+                    TryAppendCustomerPrefix(prefix!, updated.Name ?? "");
+                LoadNavigatorTree();
+            }
+            else
+            {
+                MessageBox.Show(this,
+                    AppUiLanguage.T("고객 정보 저장에 실패했습니다.", "Failed to save customer information.") +
+                    (string.IsNullOrWhiteSpace(errMsg) ? "" : "\r\n" + errMsg),
+                    AuraComUiMessages.NavigatorTitle, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+    }
+
+    /// <summary>네비게이터 → CPA분석: 고객 바인딩 후 분석대시보드 표시.</summary>
+    private void NavigatorMenuCpaAnalysis(int? custNu, string? prefix)
+    {
+        BindNavigatorCustomer(custNu, prefix);
+
+        // DB에서 생년월일 등 전체 정보 재로드 (UI에 이름만 있고 생일 누락되는 경우 보강)
+        CustomerInfo? info = null;
+        if (_currentCustomerNu is int id)
+            info = TryLoadCustomerFromDatabase(id);
+        info ??= GetCustomerFromUI();
+        if (string.IsNullOrWhiteSpace(info.BirthDate) &&
+            !string.IsNullOrWhiteSpace(_customerBirthText.Text))
+            info.BirthDate = _customerBirthText.Text.Trim();
+
+        info.BirthDate = NormalizeBirthDateString(info.BirthDate) ?? info.BirthDate;
+        ApplyCustomerToUI(info);
+        RefreshCpaDashboard(info);
+
+        // 분석대시보드 탭 (홀리스틱=0, 스펙트럼=1, 분석=2)
+        if (_mainTabs.TabPages.Count > 2)
+            _mainTabs.SelectedIndex = 2;
+        else
+            _mainTabs.SelectedIndex = Math.Min(2, _mainTabs.TabPages.Count - 1);
+
+        if (string.IsNullOrWhiteSpace(info.BirthDate))
+        {
+            MessageBox.Show(this,
+                AppUiLanguage.T(
+                    "생년월일이 없어 CPA 분석을 할 수 없습니다.\r\n[정보수정]에서 생년월일·양/음력을 입력해 주세요.",
+                    "Birth date is missing for CPA analysis.\r\nPlease enter birthday in Adjust Information."),
+                AuraComUiMessages.NavCpaAnalysis,
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
     }
 
@@ -2843,6 +3058,25 @@ public partial class MainForm : Form
     {
         if (_mainTabs.SelectedIndex == 1) // Spectrum history
             RefreshHistoryThumbnails();
+        else if (_mainTabs.SelectedIndex == 2) // 분석대시보드 — CPA 갱신
+            RefreshCpaDashboardFromCurrentCustomer();
+    }
+
+    /// <summary>현재 선택 고객(UI/DB) 기준으로 CPA 대시보드 갱신.</summary>
+    private void RefreshCpaDashboardFromCurrentCustomer()
+    {
+        CustomerInfo? info = null;
+        if (_currentCustomerNu is int id)
+            info = TryLoadCustomerFromDatabase(id);
+        info ??= GetCustomerFromUI();
+        if (string.IsNullOrWhiteSpace(info.Name) && !string.IsNullOrWhiteSpace(_customerNameText.Text))
+            info.Name = _customerNameText.Text.Trim();
+        if (string.IsNullOrWhiteSpace(info.BirthDate) && !string.IsNullOrWhiteSpace(_customerBirthText.Text))
+            info.BirthDate = _customerBirthText.Text.Trim();
+        info.BirthDate = NormalizeBirthDateString(info.BirthDate) ?? info.BirthDate;
+        info.BirthIsLunar = _currentCustomerBirthIsLunar;
+        RefreshCpaDashboard(info);
+        try { RefreshAnalysisSessionCompare(); } catch { }
     }
 
     /// <summary>
@@ -3231,11 +3465,12 @@ public partial class MainForm : Form
 
     private static CustomerInfo? TryLoadCustomerWithSql(string connectionString, string pkCol, int custNu)
     {
-        var sqlAlias = "SELECT [" + pkCol + "], [NAME] AS CustName, SEX, BIRTH, EMAIL, Phone FROM CUSTOMERS WHERE [" + pkCol + "] = " + custNu;
-        var info = TryLoadCustomerWithSqlCore(connectionString, sqlAlias, useCustName: true);
-        if (info != null) return info;
+        // SELECT * 우선 — SEX/BIRTH 미존재 시 Jet 매개변수 오류 방지
         var sqlStar = "SELECT * FROM CUSTOMERS WHERE [" + pkCol + "] = " + custNu;
-        return TryLoadCustomerWithSqlCore(connectionString, sqlStar, useCustName: false);
+        var info = TryLoadCustomerWithSqlCore(connectionString, sqlStar, useCustName: false);
+        if (info != null && !string.IsNullOrWhiteSpace(info.Name)) return info;
+        var sqlAlias = "SELECT [" + pkCol + "], [NAME] AS CustName FROM CUSTOMERS WHERE [" + pkCol + "] = " + custNu;
+        return TryLoadCustomerWithSqlCore(connectionString, sqlAlias, useCustName: true) ?? info;
     }
 
     private static CustomerInfo? TryLoadCustomerWithSqlCore(string connectionString, string sql, bool useCustName)
@@ -3258,7 +3493,7 @@ public partial class MainForm : Form
             {
                 Name = name ?? string.Empty,
                 Gender = GetString(reader, "SEX"),
-                BirthDate = GetString(reader, "BIRTH"),
+                BirthDate = GetBirthDateFromReader(reader),
                 Email = GetString(reader, "EMAIL"),
                 Phone = GetString(reader, "PHONE"),
                 Mobile = GetString(reader, "MOBILE"),
@@ -3325,6 +3560,64 @@ public partial class MainForm : Form
         }
     }
 
+    /// <summary>BIRTH/BIRTHDAY 등에서 yyyy-MM-dd 로 정규화.</summary>
+    private static string GetBirthDateFromReader(OleDbDataReader reader)
+    {
+        foreach (var col in new[] { "BIRTH", "BIRTHDAY", "BIRTHDATE", "Birth", "Birthday" })
+        {
+            try
+            {
+                var idx = GetColumnIndex(reader, col);
+                if (idx < 0 || reader.IsDBNull(idx)) continue;
+                var v = reader.GetValue(idx);
+                if (v is DateTime dt)
+                    return dt.ToString("yyyy-MM-dd");
+                if (v is DateTimeOffset dto)
+                    return dto.Date.ToString("yyyy-MM-dd");
+                var raw = v?.ToString()?.Trim() ?? "";
+                var normalized = NormalizeBirthDateString(raw);
+                if (!string.IsNullOrEmpty(normalized))
+                    return normalized;
+            }
+            catch { }
+        }
+        return "";
+    }
+
+    /// <summary>Access/UI 생년월일 문자열을 yyyy-MM-dd 로 맞춤.</summary>
+    private static string? NormalizeBirthDateString(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var s = raw.Trim();
+
+        // 이미 yyyy-MM-dd
+        if (DateTime.TryParseExact(s, new[] { "yyyy-MM-dd", "yyyy/MM/dd", "yyyy.MM.dd" },
+                System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None, out var exact))
+            return exact.ToString("yyyy-MM-dd");
+
+        // yyyyMMdd
+        if (s.Length >= 8 && s.Length <= 14)
+        {
+            var digits = new string(s.Where(char.IsDigit).ToArray());
+            if (digits.Length >= 8 &&
+                DateTime.TryParseExact(digits.AsSpan(0, 8), "yyyyMMdd",
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None, out var compact))
+                return compact.ToString("yyyy-MM-dd");
+        }
+
+        // 일반 파싱 (로컬/불변)
+        if (DateTime.TryParse(s, System.Globalization.CultureInfo.CurrentCulture,
+                System.Globalization.DateTimeStyles.AllowWhiteSpaces, out var local))
+            return local.ToString("yyyy-MM-dd");
+        if (DateTime.TryParse(s, System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AllowWhiteSpaces, out var inv))
+            return inv.ToString("yyyy-MM-dd");
+
+        return null;
+    }
+
     /// <summary>Access \ub4dc\ub9ac\ubc84\uc5d0\uc11c \uc774\ub984 \uceec\ub7fc\uc740 NAME/Name/CUSTNAME \ub4f1 \uc5ec\ub7ec \ud615\ud0dc\ub85c \ub098\ud0c0\ub0b4 \uc218 \uc788\ub3c4\ub85d \ucc3e\uc740\ub2e4.</summary>
     private static string GetCustomerNameFromReader(OleDbDataReader reader)
     {
@@ -3371,7 +3664,9 @@ public partial class MainForm : Form
     {
         _customerNameText.Text = info.Name ?? "";
         _customerGenderText.Text = info.Gender ?? "";
-        _customerBirthText.Text = info.BirthDate ?? "";
+        var birthNorm = NormalizeBirthDateString(info.BirthDate) ?? (info.BirthDate ?? "");
+        info.BirthDate = birthNorm;
+        _customerBirthText.Text = birthNorm;
         _customerEmailText.Text = info.Email ?? "";
         _currentCustomerBirthIsLunar = info.BirthIsLunar;
         var memo = info.Note ?? "";
@@ -3382,6 +3677,7 @@ public partial class MainForm : Form
             phoneDisplay = string.IsNullOrEmpty(phoneDisplay) ? info.Mobile : $"{phoneDisplay}  /  {info.Mobile}";
         _customerPhoneText.Text = phoneDisplay;
         RefreshCpaDashboard(info);
+        try { RefreshAnalysisSessionCompare(); } catch { }
     }
 
     private CustomerInfo GetCustomerFromUI()
@@ -3482,7 +3778,7 @@ public partial class MainForm : Form
                 ["MOBILE"] = info.Mobile ?? "",
                 ["MOBILPH"] = info.Mobile ?? "",
                 ["COUNTRY"] = info.Country ?? "",
-                ["ZIPCODE"] = string.IsNullOrWhiteSpace(info.Country) ? (info.ZipCode ?? "") : info.Country,
+                ["ZIPCODE"] = info.ZipCode ?? "",
                 ["ADDRESS"] = info.Address ?? "",
                 ["ADDRESS2"] = info.AddressDetail ?? "",
                 ["ADDRESS_DETAIL"] = info.AddressDetail ?? "",
@@ -3675,7 +3971,7 @@ public partial class MainForm : Form
                 ["MOBILPH"] = info.Mobile ?? "",
                 ["EMAIL"] = info.Email ?? "",
                 ["COUNTRY"] = info.Country ?? "",
-                ["ZIPCODE"] = string.IsNullOrWhiteSpace(info.Country) ? (info.ZipCode ?? "") : info.Country,
+                ["ZIPCODE"] = info.ZipCode ?? "",
                 ["ADDRESS"] = info.Address ?? "",
                 ["ADDRESS2"] = info.AddressDetail ?? "",
                 ["ADDRESS_DETAIL"] = info.AddressDetail ?? "",
@@ -3917,7 +4213,7 @@ public partial class MainForm : Form
                     var prev = _imageView.Image;
                     _imageView.Image = bmp;
                     prev?.Dispose();
-                    _hintLabel.Text = FormatAuraHint(pathCopy);
+                    _hintLabel.Text = BrandConfig.GetFooterText();
 
                     // 센서 COLOR가 있으면 Warm/Cool은 라벨 기준으로 (이미지 픽셀 분석 금지)
                     if (!string.IsNullOrWhiteSpace(sessionColor))
@@ -4131,7 +4427,9 @@ public partial class MainForm : Form
 
             // ?? ??? ???????
             var customerName = _customerNameText.Text.Trim();
-            var sessionInfo = _historyLabel.Text;
+            var sessionInfo = _sessionHeaderLabel?.Text ?? "";
+            if (string.IsNullOrWhiteSpace(sessionInfo))
+                sessionInfo = GetSessionHeaderText(Path.GetFileName(_currentAuraImagePath ?? ""));
             var colorSummary = _colorSummaryLabel.Text;
             var energySummary = $"{_energyLabel.Text} : {_energyLevelBar.Value}";
             var interpretation = _interpretationLabel.Text;
@@ -4368,25 +4666,49 @@ public partial class MainForm : Form
         _navigatorTree.Invalidate();
     }
 
-    /// <summary>
-    /// ??????? ??? ????? "YYYY/MM/DD HH:mm:ss Color" (????????????? ???).
-    /// </summary>
+    /// <summary>상단 세션 헤더: Aura: 이름 성별 | 일시 | Zone</summary>
     private string GetSessionHeaderText(string fileName)
     {
         TryEnsureSessionDisplayInfo(fileName);
-        if (!_sessionDisplayMap.TryGetValue(fileName, out var v))
-            return "";
-        var (date, time, _, _) = v;
+        var custNu = TryGetCustNuForFileName(fileName);
+        var cust = ResolveCustomerNodeName(fileName, custNu);
+        if (string.IsNullOrWhiteSpace(cust))
+            cust = "—";
+        var gender = GetCustomerGenderLetter(cust, fileName, custNu);
+
+        string datePart = "";
+        string timePart = "";
+        if (_sessionDisplayMap.TryGetValue(fileName, out var v))
+        {
+            datePart = string.IsNullOrEmpty(v.Date) ? "" : v.Date.Replace("-", "/");
+            timePart = v.Time ?? "";
+        }
+        var dateTime = string.Join(" ", new[] { datePart, timePart }.Where(s => !string.IsNullOrEmpty(s)));
+
         var color = GetSessionColorName(fileName);
-        if (string.IsNullOrEmpty(date) && string.IsNullOrEmpty(time) && string.IsNullOrEmpty(color))
-            return "";
-        var datePart = string.IsNullOrEmpty(date) ? "" : date.Replace("-", "/");
-        var timePart = string.IsNullOrEmpty(time) ? "" : time;
-        var parts = new List<string>();
-        if (!string.IsNullOrEmpty(datePart)) parts.Add(datePart);
-        if (!string.IsNullOrEmpty(timePart)) parts.Add(timePart);
-        if (!string.IsNullOrEmpty(color)) parts.Add(color);
-        return string.Join(" ", parts);
+        var zone = string.IsNullOrEmpty(color) ? "" : $"{color} Zone";
+
+        var parts = new List<string> { $"Aura: {cust} {gender}" };
+        if (!string.IsNullOrEmpty(dateTime)) parts.Add(dateTime);
+        if (!string.IsNullOrEmpty(zone)) parts.Add(zone);
+        return string.Join("  |  ", parts);
+    }
+
+    /// <summary>F/M — 내비 성별과 동일 규칙.</summary>
+    private string GetCustomerGenderLetter(string? displayName, string? sampleFileName, int? custNu)
+    {
+        string? Resolve(string? key)
+        {
+            if (string.IsNullOrWhiteSpace(key)) return null;
+            return _customerGenderMap.TryGetValue(key.Trim(), out var g) ? g : null;
+        }
+
+        var gender = Resolve(displayName);
+        if (gender == null && !string.IsNullOrEmpty(sampleFileName))
+            gender = Resolve(GetFilePrefix(sampleFileName));
+        if (gender == null && custNu.HasValue)
+            gender = Resolve("J" + custNu.Value.ToString("D6"));
+        return IsMaleGender(gender) ? "M" : "F";
     }
 
     private void AnalyzeImageFromBitmap(Bitmap bmp, string imagePath) => AnalyzeImage(imagePath);
@@ -4450,6 +4772,18 @@ public partial class MainForm : Form
             _vigorChart.SetData((int)vigorBar);
             _balanceRadarChart.SetData(balanceValues);
             _balanceBarChart.SetData(balanceValues);
+            _warmCoolDonut?.SetData(new[]
+            {
+                (float)Math.Clamp(warmPct, 0, 100),
+                (float)Math.Clamp(coolPct, 0, 100),
+                (float)Math.Clamp(neutralPct, 0, 100)
+            });
+            try
+            {
+                if (_holisticDashboardHost is { Visible: true })
+                    RefreshHolisticDashboardFromCurrentSession();
+            }
+            catch { }
         }
         catch { }
     }
@@ -4511,160 +4845,304 @@ public partial class MainForm : Form
         }
     }
 
-    /// <summary>분석대시보드: CPA 성향·3색 (고객 성명·생년월일·양/음력).</summary>
-    private void BuildCpaAnalysisDashboard()
+    /// <summary>AI분석 탭 (분석대시보드 우측).</summary>
+    private void BuildAiAnalysisDashboard()
     {
-        _tabAnalysis.Controls.Clear();
-        _tabAnalysis.Padding = new Padding(16);
-        _tabAnalysis.AutoScroll = true;
+        _tabAiAnalysis.Controls.Clear();
+        _tabAiAnalysis.Padding = new Padding(16);
+        _tabAiAnalysis.AutoScroll = true;
 
         var title = new Label
         {
-            Text = "CPA 분석 (성명 · 생년월일)",
+            Text = "AI 분석",
             Dock = DockStyle.Top,
             Height = 36,
             Font = new Font("Segoe UI", 12f, FontStyle.Bold),
             ForeColor = Color.FromArgb(40, 70, 110),
             Padding = new Padding(4, 8, 0, 0)
         };
-
-        _cpaStatusLabel = new Label
+        _aiAnalysisStatusLabel = new Label
         {
-            Text = "고객을 선택하면 생년월일 기준으로 CPA 결과가 표시됩니다.",
+            Text = "AI 분석 결과를 여기에 표시합니다. (준비 중)",
             Dock = DockStyle.Top,
-            Height = 28,
-            Font = new Font("Segoe UI", 9f),
-            ForeColor = Color.FromArgb(100, 120, 140),
-            Padding = new Padding(4, 0, 0, 0)
-        };
-
-        var grid = new TableLayoutPanel
-        {
-            Dock = DockStyle.Top,
-            Height = 220,
-            ColumnCount = 4,
-            RowCount = 4,
-            Padding = new Padding(4),
-            BackColor = Color.White
-        };
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
-        for (int r = 0; r < 4; r++)
-            grid.RowStyles.Add(new RowStyle(SizeType.Percent, 25));
-
-        Label H(string t) => new Label
-        {
-            Text = t,
-            Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.MiddleCenter,
-            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
-            BackColor = Color.FromArgb(230, 236, 245),
-            BorderStyle = BorderStyle.FixedSingle
-        };
-        Label C(string t) => new Label
-        {
-            Text = t,
-            Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.MiddleCenter,
+            Height = 48,
             Font = new Font("Segoe UI", 9.5f),
-            BorderStyle = BorderStyle.FixedSingle,
-            Margin = new Padding(0)
-        };
-
-        grid.Controls.Add(H("이름"), 0, 0);
-        _cpaNameLabel = C("—");
-        grid.SetColumnSpan(_cpaNameLabel, 3);
-        grid.Controls.Add(_cpaNameLabel, 1, 0);
-
-        grid.Controls.Add(H("생년월일"), 0, 1);
-        _cpaBirthLabel = C("—");
-        grid.SetColumnSpan(_cpaBirthLabel, 3);
-        grid.Controls.Add(_cpaBirthLabel, 1, 1);
-
-        grid.Controls.Add(H("Temperament"), 0, 2);
-        grid.Controls.Add(H("First Color"), 1, 2);
-        grid.Controls.Add(H("Second Color"), 2, 2);
-        grid.Controls.Add(H("Third Color"), 3, 2);
-
-        _cpaTendencyLabel = C("—");
-        _cpaFirstColorLabel = C("—");
-        _cpaSecondColorLabel = C("—");
-        _cpaThirdColorLabel = C("—");
-        grid.Controls.Add(_cpaTendencyLabel, 0, 3);
-        grid.Controls.Add(_cpaFirstColorLabel, 1, 3);
-        grid.Controls.Add(_cpaSecondColorLabel, 2, 3);
-        grid.Controls.Add(_cpaThirdColorLabel, 3, 3);
-
-        var legend = new Label
-        {
-            Text = "Tendency = Temperament\r\nIntellection = First Color  ·  Behavior = Second Color  ·  Foreknowledge = Third Color\r\n(CPA.exe와 동일 알고리즘 · CalendarLib.AstroCal)",
-            Dock = DockStyle.Top,
-            Height = 64,
-            Font = new Font("Segoe UI", 8.5f),
-            ForeColor = Color.FromArgb(90, 110, 130),
+            ForeColor = Color.FromArgb(100, 120, 140),
             Padding = new Padding(4, 8, 0, 0)
         };
+        _tabAiAnalysis.Controls.Add(_aiAnalysisStatusLabel);
+        _tabAiAnalysis.Controls.Add(title);
+    }
 
-        _tabAnalysis.Controls.Add(legend);
-        _tabAnalysis.Controls.Add(grid);
-        _tabAnalysis.Controls.Add(_cpaStatusLabel);
-        _tabAnalysis.Controls.Add(title);
+    /// <summary>인텔리전트분석 탭 (분석대시보드 우측).</summary>
+    private void BuildIntelligentAnalysisDashboard()
+    {
+        _tabIntelligentAnalysis.Controls.Clear();
+        _tabIntelligentAnalysis.Padding = new Padding(16);
+        _tabIntelligentAnalysis.AutoScroll = true;
+
+        var title = new Label
+        {
+            Text = "인텔리전트 분석",
+            Dock = DockStyle.Top,
+            Height = 36,
+            Font = new Font("Segoe UI", 12f, FontStyle.Bold),
+            ForeColor = Color.FromArgb(40, 70, 110),
+            Padding = new Padding(4, 8, 0, 0)
+        };
+        _intelligentAnalysisStatusLabel = new Label
+        {
+            Text = "인텔리전트 분석 결과를 여기에 표시합니다. (준비 중)",
+            Dock = DockStyle.Top,
+            Height = 48,
+            Font = new Font("Segoe UI", 9.5f),
+            ForeColor = Color.FromArgb(100, 120, 140),
+            Padding = new Padding(4, 8, 0, 0)
+        };
+        _tabIntelligentAnalysis.Controls.Add(_intelligentAnalysisStatusLabel);
+        _tabIntelligentAnalysis.Controls.Add(title);
+    }
+
+    /// <summary>분석대시보드: 최근/과거 오라 비교 + CPA 종합 (홀리스틱뷰 패턴).</summary>
+    private void BuildCpaAnalysisDashboard()
+    {
+        _tabAnalysis.Controls.Clear();
+        _tabAnalysis.Padding = new Padding(0);
+        _tabAnalysis.AutoScroll = false;
+        _tabAnalysis.BackColor = HolisticDashboard.DashDraw.Bg;
+
+        _analysisDashboard = new Analysis.AnalysisDashboardView { Dock = DockStyle.Fill };
+        _tabAnalysis.Controls.Add(_analysisDashboard);
+    }
+
+    /// <summary>현재 고객의 최근·7일+ 과거 세션을 분석대시보드에 바인딩.</summary>
+    private void RefreshAnalysisSessionCompare()
+    {
+        if (_analysisDashboard == null) return;
+
+        var sessions = GetSessionsForBoundCustomer();
+        if (sessions.Count == 0 && _currentCustomerNu == null && string.IsNullOrWhiteSpace(_boundCustomerPrefix))
+        {
+            _analysisDashboard.ClearSessions();
+            return;
+        }
+
+        var dated = sessions
+            .Select(f => (File: f, Dt: TryGetSessionDateTime(f)))
+            .Where(x => x.Dt.HasValue)
+            .OrderByDescending(x => x.Dt!.Value)
+            .ToList();
+
+        if (dated.Count == 0)
+        {
+            // 날짜 파싱 실패 시 정렬키만으로 최근 1건
+            var fallback = sessions.OrderByDescending(GetSessionSortKey).ToList();
+            if (fallback.Count == 0)
+            {
+                _analysisDashboard.ClearSessions();
+                return;
+            }
+            var recentFile = fallback[0];
+            var recentSnap = BuildDashboardSnapshotFromSession(recentFile);
+            var recentImg = TryLoadSessionAuraImage(recentFile);
+            _analysisDashboard.BindSessions(
+                recentFile,
+                FormatAnalysisSessionMeta(recentFile, null),
+                recentImg,
+                recentSnap,
+                null, "", null, null,
+                pastMissing: true);
+            return;
+        }
+
+        var recent = dated[0];
+        var cutoff = DateTime.Today.AddDays(-7);
+        var past = dated.FirstOrDefault(x =>
+            x.Dt!.Value.Date <= cutoff &&
+            !string.Equals(x.File, recent.File, StringComparison.OrdinalIgnoreCase));
+
+        var recentSnap2 = BuildDashboardSnapshotFromSession(recent.File);
+        var recentImg2 = TryLoadSessionAuraImage(recent.File);
+        bool pastMissing = string.IsNullOrEmpty(past.File);
+        HolisticDashboard.HolisticDashboardModels.DashboardSnapshot? pastSnap = null;
+        Image? pastImg = null;
+        if (!pastMissing)
+        {
+            pastSnap = BuildDashboardSnapshotFromSession(past.File);
+            pastImg = TryLoadSessionAuraImage(past.File);
+        }
+
+        _analysisDashboard.BindSessions(
+            recent.File,
+            FormatAnalysisSessionMeta(recent.File, recent.Dt),
+            recentImg2,
+            recentSnap2,
+            pastMissing ? null : past.File,
+            pastMissing ? "" : FormatAnalysisSessionMeta(past.File, past.Dt),
+            pastImg,
+            pastSnap,
+            pastMissing);
+    }
+
+    private string FormatAnalysisSessionMeta(string fileName, DateTime? dt)
+    {
+        var color = GetSessionColorNameCached(fileName);
+        var when = dt?.ToString("yyyy-MM-dd HH:mm:ss")
+                   ?? (_sessionDisplayMap.TryGetValue(fileName, out var v)
+                       ? $"{v.Date} {v.Time}"
+                       : fileName);
+        int energy = _energyBySession.TryGetValue(fileName, out var e) ? e : 0;
+        return $"{when}\r\n색: {color}  ·  Energy: {energy}  ·  {fileName}";
+    }
+
+    private DateTime? TryGetSessionDateTime(string fileName)
+    {
+        var key = Path.GetFileName(fileName) ?? fileName;
+        if (_sessionDisplayMap.TryGetValue(key, out var v) ||
+            _sessionDisplayMap.TryGetValue(fileName, out v))
+        {
+            var ds = (v.Date ?? "").Trim();
+            var ts = (v.Time ?? "").Trim();
+            if (DateTime.TryParse($"{ds} {ts}", out var full))
+                return full;
+            if (DateTime.TryParse(ds, out var dOnly))
+                return dOnly;
+            var digits = new string(ds.Where(char.IsDigit).ToArray());
+            if (digits.Length >= 8 &&
+                DateTime.TryParseExact(digits.AsSpan(0, 8), "yyyyMMdd",
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None, out var compact))
+            {
+                if (!string.IsNullOrEmpty(ts) && TimeSpan.TryParse(ts, out var tod))
+                    return compact.Date + tod;
+                return compact;
+            }
+        }
+
+        // 파일 시간 폴백
+        try
+        {
+            var path = GetSessionFilePath(key);
+            if (path != null && File.Exists(path))
+                return File.GetLastWriteTime(path);
+        }
+        catch { }
+        return null;
+    }
+
+    private HolisticDashboard.HolisticDashboardModels.DashboardSnapshot BuildDashboardSnapshotFromSession(string fileName)
+    {
+        var name = Path.GetFileName(fileName) ?? fileName;
+        var balance = TryGetBalanceAtoE(name);
+        int energy = 63;
+        if (_energyBySession.TryGetValue(name, out var e))
+            energy = e;
+
+        var snap = new HolisticDashboard.HolisticDashboardModels.DashboardSnapshot
+        {
+            EnergyLevel = Math.Clamp(energy, 0, 100),
+            CognitiveStability = Math.Clamp(energy + 17, 0, 100),
+            EmotionalStability = Math.Clamp(energy + 12, 0, 100),
+            Sympathetic = Math.Clamp(55 + (100 - energy) / 4, 0, 100),
+            Parasympathetic = Math.Clamp(energy - 1, 0, 100),
+            Dopamine = 40,
+            Serotonin = 30,
+            Gaba = 10,
+            Cytokines = 20,
+            SessionStateText = "Session State: (Homeost Zone)",
+            Biomarkers = HolisticDashboard.Components.BiomarkerCardListPanel.DefaultItems()
+        };
+
+        if (balance is { Length: >= 5 })
+        {
+            snap.Balance.A = balance[0];
+            snap.Balance.B = balance[1];
+            snap.Balance.C = balance[2];
+            snap.Balance.D = balance[3];
+            snap.Balance.E = balance[4];
+            var aData = TryLoadSessionADataBytes(name);
+            if (aData != null)
+                snap.Balance.Ave = AuraComBalanceFromAData.EnergyAva(aData);
+        }
+        else
+        {
+            snap.Balance.A = 76; snap.Balance.B = 83; snap.Balance.C = 64;
+            snap.Balance.D = 64; snap.Balance.E = 65; snap.Balance.Ave = 80;
+        }
+
+        var color = GetSessionColorNameCached(name);
+        if (!string.IsNullOrWhiteSpace(color))
+            snap.SessionStateText = $"Session State: ({color} Zone)";
+        return snap;
+    }
+
+    private Image? TryLoadSessionAuraImage(string fileName)
+    {
+        try
+        {
+            var path = GetSessionFilePath(Path.GetFileName(fileName) ?? fileName);
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var tmp = Image.FromStream(fs);
+            return new Bitmap(tmp);
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private void RefreshCpaDashboard(CustomerInfo? info)
     {
-        if (_cpaNameLabel == null) return;
+        if (_analysisDashboard == null) return;
+
+        if (info != null && !string.IsNullOrWhiteSpace(info.BirthDate))
+            info.BirthDate = NormalizeBirthDateString(info.BirthDate) ?? info.BirthDate;
+
         if (info == null || string.IsNullOrWhiteSpace(info.BirthDate))
         {
-            _cpaNameLabel.Text = info?.Name ?? "—";
-            _cpaBirthLabel.Text = "—";
-            _cpaTendencyLabel.Text = "—";
-            _cpaFirstColorLabel.Text = "—";
-            _cpaSecondColorLabel.Text = "—";
-            _cpaThirdColorLabel.Text = "—";
-            ClearCpaColor(_cpaTendencyLabel);
-            ClearCpaColor(_cpaFirstColorLabel);
-            ClearCpaColor(_cpaSecondColorLabel);
-            ClearCpaColor(_cpaThirdColorLabel);
-            _cpaStatusLabel.Text = "생년월일이 없으면 CPA 분석을 할 수 없습니다. 고객 등록에서 생년월일·양/음력을 입력하세요.";
+            if (info != null && !string.IsNullOrWhiteSpace(info.Name))
+            {
+                _analysisDashboard.BindCpa(
+                    "생년월일이 없으면 CPA 분석을 할 수 없습니다. 고객 등록에서 생년월일·양/음력을 입력하세요.",
+                    info.Name, "—", "—",
+                    "—", "", Color.Silver,
+                    "—", "", Color.Silver,
+                    "—", "", Color.Silver);
+            }
+            else
+            {
+                _analysisDashboard.ClearCpa();
+            }
             return;
         }
 
         var result = Cpa.CpaAnalyzer.AnalyzeCustomer(info, _currentCustomerLeapMonth);
         if (result == null)
         {
-            _cpaStatusLabel.Text = "CPA 분석 실패 — 생년월일 형식을 확인하세요.";
+            _analysisDashboard.BindCpa(
+                "CPA 분석 실패 — 생년월일 형식을 확인하세요. (" + info.BirthDate + ")",
+                info.Name ?? "—", info.BirthDate, "—",
+                "—", "", Color.Silver,
+                "—", "", Color.Silver,
+                "—", "", Color.Silver);
             return;
         }
 
         var cal = info.BirthIsLunar ? "음력" : "양력";
-        _cpaNameLabel.Text = string.IsNullOrWhiteSpace(result.Name) ? "—" : result.Name;
-        _cpaBirthLabel.Text =
+        var birthText =
             $"{info.BirthDate} ({cal})" +
             (info.BirthIsLunar ? $" → 양력 {result.BirthSolarText}" : $" · 음력 {result.BirthLunarText}") +
             $"  ·  {result.SexagenaryText}";
-        _cpaTendencyLabel.Text = result.Tendency;
-        ClearCpaColor(_cpaTendencyLabel);
-        SetCpaColorCell(_cpaFirstColorLabel, result.FirstColor, result.FirstColorEn, result.FirstRgb);
-        SetCpaColorCell(_cpaSecondColorLabel, result.SecondColor, result.SecondColorEn, result.SecondRgb);
-        SetCpaColorCell(_cpaThirdColorLabel, result.ThirdColor, result.ThirdColorEn, result.ThirdRgb);
-        _cpaStatusLabel.Text = "CPA 결과 (고객 성명·생년월일 기준)";
-    }
 
-    private static void SetCpaColorCell(Label lbl, string ko, string en, Color rgb)
-    {
-        lbl.Text = string.IsNullOrWhiteSpace(ko) ? en : $"{ko}\r\n({en})";
-        lbl.BackColor = rgb;
-        int luma = (int)(0.299 * rgb.R + 0.587 * rgb.G + 0.114 * rgb.B);
-        lbl.ForeColor = luma > 140 ? Color.Black : Color.White;
-    }
-
-    private static void ClearCpaColor(Label lbl)
-    {
-        lbl.BackColor = Color.White;
-        lbl.ForeColor = Color.FromArgb(40, 50, 60);
+        _analysisDashboard.BindCpa(
+            "CPA 결과 (고객 성명·생년월일 기준) · 종합 해석 기준",
+            string.IsNullOrWhiteSpace(result.Name) ? "—" : result.Name,
+            birthText,
+            result.Tendency,
+            result.FirstColor, result.FirstColorEn, result.FirstRgb,
+            result.SecondColor, result.SecondColorEn, result.SecondRgb,
+            result.ThirdColor, result.ThirdColorEn, result.ThirdRgb);
     }
 
     private Color GetCurrentSessionDisplayColor()
@@ -4672,15 +5150,6 @@ public partial class MainForm : Form
         var fileName = Path.GetFileName(_currentAuraImagePath ?? "");
         var colorName = GetSessionColorName(fileName);
         return AuraComColorMapping.GetDisplayColor(colorName);
-    }
-
-    private string FormatAuraHint(string path)
-    {
-        var file = Path.GetFileName(path) ?? "";
-        var cust = ResolveCustomerNodeName(file, TryGetCustNuForFileName(file));
-        if (_sessionDisplayMap.TryGetValue(file, out var v) && !string.IsNullOrEmpty(v.Time))
-            return $"Aura: {cust} · {v.Time}";
-        return $"Aura: {cust}";
     }
 
     private string FormatSessionEnergyLabel(string fileName)
@@ -4693,18 +5162,47 @@ public partial class MainForm : Form
 
     private void UpdateHistoryLabel()
     {
+        var holistic = ThemeConfig.UsesHolisticCharts();
+
         if (_energyBySession.Count == 0)
         {
-            _historyLabel.Text = "\uCD5C\uADFC \uC138\uC158 \uC5D0\uB108\uC9C0: \uAE30\uB85D \uC5C6\uC74C";
+            if (_historyCards != null)
+                _historyCards.SetEntries(Array.Empty<RecentSessionEnergyPanel.Entry>());
+            if (_historyLabel != null)
+                _historyLabel.Text = "최근 세션 에너지: 기록 없음";
             return;
         }
 
-        var lines = _energyBySession
+        var currentFile = Path.GetFileName(_currentAuraImagePath ?? "");
+        var ordered = _energyBySession
             .OrderByDescending(kv => GetSessionSortKey(kv.Key))
             .Take(5)
-            .Select(kv => $"- {FormatSessionEnergyLabel(kv.Key)}: {kv.Value} / 100");
+            .ToList();
 
-        _historyLabel.Text = "\uCD5C\uADFC \uC138\uC158 \uC5D0\uB108\uC9C0\r\n" + string.Join("\r\n", lines);
+        if (holistic && _historyCards != null)
+        {
+            int selected = -1;
+            var entries = new List<RecentSessionEnergyPanel.Entry>();
+            for (int i = 0; i < ordered.Count; i++)
+            {
+                var kv = ordered[i];
+                var accent = AuraComColorMapping.GetDisplayColor(GetSessionColorName(kv.Key));
+                entries.Add(new RecentSessionEnergyPanel.Entry(
+                    FormatSessionEnergyLabel(kv.Key),
+                    kv.Value,
+                    accent));
+                if (!string.IsNullOrEmpty(currentFile) &&
+                    string.Equals(Path.GetFileName(kv.Key), currentFile, StringComparison.OrdinalIgnoreCase))
+                    selected = i;
+            }
+            _historyCards.SetEntries(entries, selected);
+        }
+
+        if (_historyLabel != null)
+        {
+            var lines = ordered.Select(kv => $"- {FormatSessionEnergyLabel(kv.Key)}: {kv.Value} / 100");
+            _historyLabel.Text = "최근 세션 에너지\r\n" + string.Join("\r\n", lines);
+        }
     }
 
     // ----- ?? 8?? New, Find, Setup, Print, Aura, Self, Save, Exit (????????) -----
@@ -4739,9 +5237,132 @@ public partial class MainForm : Form
 
     private void BtnFindOnClick(object? sender, EventArgs e)
     {
-        using var dlg = new SearchCustomersForm(_dbPath);
+        if (string.IsNullOrEmpty(_dbPath))
+        {
+            MessageBox.Show(this, "데이터베이스를 설정하세요.", "고객", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        // 파일·prefix만 있는 고객도 CUSTOMERS에 맞춰 고객 메뉴에 보이도록 동기화
+        try { EnsureSessionCustomersInDatabase(); } catch { }
+
+        using var dlg = new SearchCustomersForm(_dbPath)
+        {
+            EditCustomer = TryEditCustomerByCustNu
+        };
         if (dlg.ShowDialog(this) != DialogResult.OK || !dlg.SelectedCustNu.HasValue) return;
         LoadCustomerByCustNu(dlg.SelectedCustNu.Value);
+    }
+
+    /// <summary>고객검색 [수정] — 등록 정보 로드 후 보강·저장.</summary>
+    private bool TryEditCustomerByCustNu(int custNu)
+    {
+        var info = TryLoadCustomerFromDatabase(custNu);
+        if (info == null || string.IsNullOrWhiteSpace(info.Name))
+        {
+            info = new CustomerInfo
+            {
+                Name = _customerDisplayNameCache.TryGetValue(custNu, out var n) && !string.IsNullOrWhiteSpace(n)
+                    ? n
+                    : ResolveCustomerNodeName(null, custNu)
+            };
+        }
+
+        using var f = new CustomerRegisterForm(info);
+        if (f.ShowDialog(this) != DialogResult.OK || f.Result == null) return false;
+        var updated = f.Result;
+        if (string.IsNullOrWhiteSpace(updated.Name)) return false;
+
+        bool ok;
+        var existing = TryLoadCustomerFromDatabase(custNu);
+        if (existing != null)
+        {
+            ok = TryUpdateCustomerInDatabase(custNu, updated);
+        }
+        else if (TryInsertCustomerInDatabase(updated, out var newId, out _))
+        {
+            custNu = newId;
+            ok = true;
+        }
+        else
+        {
+            ok = false;
+        }
+
+        if (!ok)
+        {
+            MessageBox.Show(this,
+                AppUiLanguage.T("고객 정보 저장에 실패했습니다.", "Failed to save customer information."),
+                "고객", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return false;
+        }
+
+        _currentCustomerNu = custNu;
+        _customerDisplayNameCache[custNu] = updated.Name ?? "";
+        ApplyCustomerToUI(updated);
+        if (!_customerToSessions.ContainsKey(custNu))
+            _customerToSessions[custNu] = new List<string>();
+        try { LoadNavigatorTree(); } catch { }
+        return true;
+    }
+
+    /// <summary>
+    /// 네비·세션에만 있고 CUSTOMERS에 없는 고객을 DB에 넣어 [고객] 메뉴에 나타나게 함.
+    /// </summary>
+    private void EnsureSessionCustomersInDatabase()
+    {
+        if (string.IsNullOrEmpty(_dbPath)) return;
+        var ids = _customerToSessions.Keys.ToList();
+        foreach (var kv in _customerDisplayNameCache)
+        {
+            if (!ids.Contains(kv.Key)) ids.Add(kv.Key);
+        }
+
+        foreach (var custNu in ids)
+        {
+            if (custNu <= 0) continue;
+            var existing = TryLoadCustomerFromDatabase(custNu);
+            if (existing != null && !string.IsNullOrWhiteSpace(existing.Name)) continue;
+
+            string name = "";
+            if (_customerDisplayNameCache.TryGetValue(custNu, out var cached) && !string.IsNullOrWhiteSpace(cached))
+                name = cached;
+            else if (_customerToSessions.TryGetValue(custNu, out var sess) && sess.Count > 0)
+                name = ResolveCustomerNodeName(sess.OrderByDescending(GetSessionSortKey).First(), custNu);
+            else
+                name = ResolveCustomerNodeName(null, custNu);
+
+            if (string.IsNullOrWhiteSpace(name) ||
+                name.StartsWith("J000", StringComparison.OrdinalIgnoreCase) ||
+                name is "(unknown)" or "(고객 없음)")
+                continue;
+
+            // 이름만으로 이미 있으면 스킵 (중복 INSERT 방지)
+            var byName = SearchCustomersByName(name.Trim());
+            if (byName.Count > 0)
+            {
+                _customerDisplayNameCache[byName[0]] = name.Trim();
+                continue;
+            }
+
+            var info = new CustomerInfo { Name = name.Trim() };
+            if (_customerToSessions.TryGetValue(custNu, out var sampleList) && sampleList.Count > 0)
+            {
+                var fromPrefix = TryBuildCustomerInfoFromPrefix(sampleList[0]);
+                if (fromPrefix != null)
+                {
+                    if (!string.IsNullOrWhiteSpace(fromPrefix.Name)) info.Name = fromPrefix.Name;
+                    if (!string.IsNullOrWhiteSpace(fromPrefix.Gender)) info.Gender = fromPrefix.Gender;
+                }
+            }
+
+            if (TryInsertCustomerInDatabase(info, out var newId, out _))
+            {
+                _customerDisplayNameCache[newId] = info.Name;
+                if (!_customerToSessions.ContainsKey(newId) && _customerToSessions.TryGetValue(custNu, out var move))
+                    _customerToSessions[newId] = move;
+            }
+        }
     }
 
     /// <summary>???? ???? ??. ??? ?????? ??.</summary>
@@ -4776,7 +5397,9 @@ public partial class MainForm : Form
                     _customerToSessions[newCustNu] = new List<string>();
                     EnsureAllCustomersInSessionMap();
                     LoadNavigatorTree();
-                    MessageBox.Show(this, "\uB124\uBE44\uAC8C\uC774\uD130\uC5D0\uC11C \uAC80\uC0C9\uD558\uC138\uC694.", "\uACE0\uAC1D\uB4F1\uB85D\uC644\uB8CC", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    MessageBox.Show(this,
+                        "고객이 등록되었습니다.\r\n[고객] 메뉴에서 검색·수정할 수 있습니다.",
+                        "고객등록완료", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
                 else
                 {
@@ -4790,7 +5413,10 @@ public partial class MainForm : Form
             LoadCustomerByCustNu(custNuList[0]);
             return;
         }
-        using var dlg = new SearchCustomersForm(_dbPath, name);
+        using var dlg = new SearchCustomersForm(_dbPath, name)
+        {
+            EditCustomer = TryEditCustomerByCustNu
+        };
         if (dlg.ShowDialog(this) == DialogResult.OK && dlg.SelectedCustNu.HasValue)
             LoadCustomerByCustNu(dlg.SelectedCustNu.Value);
     }
@@ -4834,7 +5460,8 @@ public partial class MainForm : Form
             using var conn = new OleDbConnection(connStr);
             conn.Open();
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = "SELECT [" + pkCol + "] FROM CUSTOMERS WHERE [NAME] LIKE '%" + escaped + "%'";
+            cmd.CommandText = "SELECT [" + pkCol + "] FROM CUSTOMERS WHERE [NAME] LIKE '%" + escaped + "%'" +
+                " AND ([STATE] IS NULL OR [STATE]='' OR [STATE]='Nor.' OR [STATE]='정상')";
             using var r = cmd.ExecuteReader();
             while (r.Read())
             {
@@ -4905,8 +5532,9 @@ public partial class MainForm : Form
                 _customerToSessions[newCustNu] = new List<string>();
                 EnsureAllCustomersInSessionMap();
                 LoadNavigatorTree();
-                MessageBox.Show(this, "\uB124\uBE44\uAC8C\uC774\uD130\uC5D0\uC11C \uAC80\uC0C9\uD558\uC138\uC694.", "\uACE0\uAC1D\uB4F1\uB85D\uC644\uB8CC",
-                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(this,
+                    "고객이 등록되었습니다.\r\n[고객] 메뉴에서 검색·수정할 수 있습니다.",
+                    "고객등록완료", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             else
             {
@@ -5313,6 +5941,7 @@ public partial class MainForm : Form
         }
 
         var info = GetCustomerFromUI();
+        var fromRegisterDialog = false;
         // 측정모드로 묶인 고객: UI 이름이 비어도 prefix 표시명으로 저장
         if (string.IsNullOrWhiteSpace(info.Name) && !string.IsNullOrWhiteSpace(_boundCustomerPrefix))
         {
@@ -5329,6 +5958,7 @@ public partial class MainForm : Form
                 return false;
             }
             info = reg.Result;
+            fromRegisterDialog = true;
             ApplyCustomerToUI(info);
         }
 
@@ -5350,11 +5980,27 @@ public partial class MainForm : Form
             }
         }
 
-        // 이미 네비에 묶인 고객(TESTCOM01/J000106 등): DB 신규 INSERT 하지 않고 측정만 저장
-        // (좌측 UI는 일부 필드만 있어 전체 UPDATE 시 INDEX/STATE/날짜 타입 오류가 남)
-        var boundPrefix = _boundCustomerPrefix;
-        if (!_currentCustomerNu.HasValue && string.IsNullOrWhiteSpace(boundPrefix))
+        // DB에 실제 CUSTOMERS 행이 있는지 확인 (prefix 숫자만으로는 부족)
+        bool hasDbCustomer = false;
+        if (_currentCustomerNu.HasValue)
         {
+            var existing = TryLoadCustomerFromDatabase(_currentCustomerNu.Value);
+            hasDbCustomer = existing != null && !string.IsNullOrWhiteSpace(existing.Name);
+        }
+        if (!hasDbCustomer && !string.IsNullOrWhiteSpace(info.Name))
+        {
+            var byName = SearchCustomersByName(info.Name.Trim());
+            if (byName.Count > 0)
+            {
+                _currentCustomerNu = byName[0];
+                hasDbCustomer = true;
+            }
+        }
+
+        var boundPrefix = _boundCustomerPrefix;
+        if (!hasDbCustomer)
+        {
+            // 측정 저장 시 입력한 고객정보는 CUSTOMERS에 넣어 [고객] 메뉴와 연동
             if (!TryInsertCustomerInDatabase(info, out var newCustNu, out var errMsg))
             {
                 MessageBox.Show(this,
@@ -5366,12 +6012,21 @@ public partial class MainForm : Form
             }
             _currentCustomerNu = newCustNu;
             _customerDisplayNameCache[newCustNu] = info.Name ?? "";
+            try { _customerToSessions[newCustNu] = new List<string>(); } catch { }
+            try { EnsureAllCustomersInSessionMap(); } catch { }
         }
         else if (_currentCustomerNu.HasValue)
         {
-            // 이름만 안전하게 동기화 (실패해도 측정 저장은 계속)
+            // 기존 고객: 이름은 항상 맞춤. 전체 필드는 등록창에서 입력한 경우만 반영
+            // (좌측 UI 일부 필드로 UPDATE 하면 생년월일 등이 비워질 수 있음)
             try { TryUpdateCustomerNameOnly(_currentCustomerNu.Value, info.Name ?? ""); }
             catch { /* ignore */ }
+            if (fromRegisterDialog)
+            {
+                try { TryUpdateCustomerInDatabase(_currentCustomerNu.Value, info); }
+                catch { /* ignore */ }
+            }
+            _customerDisplayNameCache[_currentCustomerNu.Value] = info.Name ?? "";
         }
 
         var custNu = _currentCustomerNu;
@@ -5724,7 +6379,7 @@ public partial class MainForm : Form
         UpdateMeasureCharts(energy, warm, cool, neutral, fileName);
         _interpretationLabel.Text =
             $"저장됨\r\n- 세션: {fileName}\r\n- 색: {colorName}\r\n- Energy: {energy}/100";
-        _hintLabel.Text = FormatAuraHint(imagePath);
+        RefreshBrandFooter();
         SelectNavigatorSession(fileName);
         RefreshNavigatorColorIcons();
         _recentSpectrumList.Invalidate();

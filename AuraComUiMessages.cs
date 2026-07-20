@@ -106,6 +106,9 @@ public static class AuraComUiMessages
     public static string NavAdjustInformation =>
         AppUiLanguage.T("정보수정", "Adjust Information");
 
+    public static string NavCpaAnalysis =>
+        AppUiLanguage.T("CPA분석", "CPA Analysis");
+
     public static string NavShowAuraRecords =>
         AppUiLanguage.T("오라기록보기", "Show Aura Records");
 

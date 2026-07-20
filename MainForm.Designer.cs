@@ -24,12 +24,15 @@ public partial class MainForm
     private PictureBox _imageView = null!;
     private Label _hintLabel = null!;
     private Panel _analysisPanel = null!;
+    private TableLayoutPanel _classicMeasureGrid = null!;
+    private HolisticDashboard.HolisticDashboardHost _holisticDashboardHost = null!;
     private Label _analysisTitle = null!;
     private Label _sessionHeaderLabel = null!;
     private Label _colorSummaryLabel = null!;
     private ProgressBar _energyLevelBar = null!;
     private Label _energyLabel = null!;
     private Label _interpretationLabel = null!;
+    private RecentSessionEnergyPanel _historyCards = null!;
     private Label _historyLabel = null!;
     private GroupBox _customerGroup = null!;
     private TextBox _customerNameText = null!;
@@ -47,24 +50,23 @@ public partial class MainForm
     private Panel _tabMeasure = null!;
     private Panel _tabHistory = null!;
     private Panel _tabAnalysis = null!;
+    private Panel _tabAiAnalysis = null!;
+    private Panel _tabIntelligentAnalysis = null!;
     private FlowLayoutPanel _historyThumbnails = null!;
     private Button _btnCustomerRegister = null!;
     /// <summary>첫 화면(홈): NEW 클릭 시 및 시작 시 표시.</summary>
     private Panel _measureWelcomePanel = null!;
     private PictureBox _measureWelcomeImage = null!;
-    private Label _cpaNameLabel = null!;
-    private Label _cpaBirthLabel = null!;
-    private Label _cpaTendencyLabel = null!;
-    private Label _cpaFirstColorLabel = null!;
-    private Label _cpaSecondColorLabel = null!;
-    private Label _cpaThirdColorLabel = null!;
-    private Label _cpaStatusLabel = null!;
+    private Analysis.AnalysisDashboardView _analysisDashboard = null!;
+    private Label _aiAnalysisStatusLabel = null!;
+    private Label _intelligentAnalysisStatusLabel = null!;
     private Label _balanceValuesLabel = null!;
     private MeasureChartPanel _balanceRadarChart = null!;
     private MeasureChartPanel _energyLevelChart = null!;
     private MeasureChartPanel _activityChart = null!;
     private MeasureChartPanel _vigorChart = null!;
     private MeasureChartPanel _balanceBarChart = null!;
+    private MeasureChartPanel _warmCoolDonut = null!;
 
     private void InitializeComponent()
     {
@@ -202,38 +204,20 @@ public partial class MainForm
         };
         _navigatorGroup.Controls.Add(_navigatorTree);
 
-        // 최근 스펙트럼 — 탭 영역 오른쪽 (헤더 아래 body 안에 배치)
+        // 최근 스펙트럼 — UI에서 제거(내부 리스트만 유지, 화면 미표시)
         _recentSpectrumGroup = new GroupBox
         {
             Text = "최근 스펙트럼",
-            Dock = DockStyle.Right,
-            Width = 210,
-            Font = new Font("Segoe UI", 9f),
-            ForeColor = Color.FromArgb(60, 90, 120),
-            Padding = new Padding(6, 10, 6, 6),
-            Margin = new Padding(8, 4, 0, 0)
+            Visible = false,
+            Width = 0,
+            Height = 0
         };
         _recentSpectrumList = new ListBox
         {
-            Dock = DockStyle.Fill,
-            BackColor = Color.FromArgb(244, 247, 251),
-            ForeColor = Color.FromArgb(70, 95, 125),
-            BorderStyle = BorderStyle.None,
-            IntegralHeight = false,
-            Font = new Font("Segoe UI", 8.25f)
-        };
-        var recentHint = new Label
-        {
-            Text = "최신 ↑",
-            Dock = DockStyle.Top,
-            Height = 22,
-            Font = new Font("Segoe UI", 8f),
-            ForeColor = Color.FromArgb(120, 140, 160),
-            TextAlign = ContentAlignment.MiddleRight,
-            Padding = new Padding(0, 0, 4, 0)
+            Visible = false,
+            IntegralHeight = false
         };
         _recentSpectrumGroup.Controls.Add(_recentSpectrumList);
-        _recentSpectrumGroup.Controls.Add(recentHint);
 
         // 고객 정보 그룹 — 메뉴 아래 (검색 포함) → 그 아래 네비게이터
         _customerGroup = new GroupBox
@@ -311,6 +295,8 @@ public partial class MainForm
         };
         _tabHistory.Controls.Add(_historyThumbnails);
         _tabAnalysis = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(250, 252, 255) };
+        _tabAiAnalysis = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(250, 252, 255) };
+        _tabIntelligentAnalysis = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(250, 252, 255) };
 
         _imageView = new PictureBox
         {
@@ -399,7 +385,19 @@ public partial class MainForm
             TextAlign = ContentAlignment.TopLeft,
             Font = new Font("Segoe UI", 9f, FontStyle.Regular),
             ForeColor = Color.FromArgb(80, 100, 130),
-            Padding = new Padding(8, 4, 8, 4)
+            Padding = new Padding(8, 4, 8, 4),
+            Visible = false
+        };
+        _historyCards = new RecentSessionEnergyPanel
+        {
+            Dock = DockStyle.Fill,
+            BackColor = Color.White
+        };
+        _warmCoolDonut = new MeasureChartPanel
+        {
+            Dock = DockStyle.Fill,
+            Tag = "WarmCoolDonut",
+            BackColor = Color.White
         };
 
         _hintLabel = new Label
@@ -410,12 +408,12 @@ public partial class MainForm
             Padding = new Padding(16, 0, 0, 0),
             Font = new Font("Segoe UI", 9f, FontStyle.Regular),
             ForeColor = Color.FromArgb(120, 140, 160),
-            Text = "좌측에서 세션을 선택하면 이미지를 표시할 예정입니다."
+            Text = BrandConfig.DefaultFooter
         };
 
         // 홀리스틱뷰: 오라 이미지를 크게 (2행 span), 차트는 아래
         _analysisPanel.Padding = new Padding(8, 8, 8, 8);
-        var measureGrid = new TableLayoutPanel
+        _classicMeasureGrid = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
             ColumnCount = 2,
@@ -424,6 +422,7 @@ public partial class MainForm
             Margin = new Padding(0),
             Padding = new Padding(0)
         };
+        var measureGrid = _classicMeasureGrid;
         measureGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 38f));
         measureGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 62f));
         measureGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 28f));
@@ -434,20 +433,23 @@ public partial class MainForm
         Panel CellPanel() => new Panel { Dock = DockStyle.Fill, Padding = new Padding(6) };
 
         var cell00 = CellPanel(); // 오라 사진 (2행 span)
-        var cell01 = CellPanel(); // 최근 세션
+        var cell01 = CellPanel(); // 최근 세션 에너지
         var cell11 = CellPanel(); // Energy / Activity 묶음
         var cell20 = CellPanel(); // Balance radar
         var cell21 = CellPanel(); // Balance bar
-        var cell30 = CellPanel(); // Vigor
-        var cell31 = CellPanel(); // 해석
+        var cell30 = CellPanel(); // 색상·해석 (하단 좌)
+        var cell31 = CellPanel(); // Vigor (하단 우로 이동)
 
         _imageView.Dock = DockStyle.Fill;
         _imageView.SizeMode = PictureBoxSizeMode.Zoom;
         _imageView.BackColor = Color.Black;
         cell00.Controls.Add(_imageView);
 
+        _historyCards.Dock = DockStyle.Fill;
         _historyLabel.Dock = DockStyle.Fill;
+        _historyLabel.Visible = false;
         cell01.Controls.Add(_historyLabel);
+        cell01.Controls.Add(_historyCards);
 
         // 우측 2행: Activity + Energy 세로 배치
         var rightMid = new TableLayoutPanel
@@ -483,26 +485,31 @@ public partial class MainForm
         cell21.Controls.Add(_balanceBarChart);
         cell21.Controls.Add(balanceBarLabel);
 
-        vigorLabel.Dock = DockStyle.Top;
-        _vigorChart.Dock = DockStyle.Fill;
-        cell30.Controls.Add(_vigorChart);
-        cell30.Controls.Add(vigorLabel);
-
-        _colorSummaryLabel.Dock = DockStyle.Top;
+        // 하단 좌: 색상 요약·해석 / 하단 우: Vigor % Stability
+        _colorSummaryLabel.Dock = DockStyle.Fill;
         _interpretationLabel.Dock = DockStyle.Fill;
-        var sessionRightLayout = new TableLayoutPanel
+        var sessionLeftBottom = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
-            ColumnCount = 1,
+            ColumnCount = 2,
             RowCount = 2,
             Margin = new Padding(0),
             Padding = new Padding(0)
         };
-        sessionRightLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 70));
-        sessionRightLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        sessionRightLayout.Controls.Add(_colorSummaryLabel, 0, 0);
-        sessionRightLayout.Controls.Add(_interpretationLabel, 0, 1);
-        cell31.Controls.Add(sessionRightLayout);
+        sessionLeftBottom.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 72));
+        sessionLeftBottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        sessionLeftBottom.RowStyles.Add(new RowStyle(SizeType.Absolute, 72));
+        sessionLeftBottom.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        sessionLeftBottom.Controls.Add(_warmCoolDonut, 0, 0);
+        sessionLeftBottom.Controls.Add(_colorSummaryLabel, 1, 0);
+        sessionLeftBottom.SetColumnSpan(_interpretationLabel, 2);
+        sessionLeftBottom.Controls.Add(_interpretationLabel, 0, 1);
+        cell30.Controls.Add(sessionLeftBottom);
+
+        vigorLabel.Dock = DockStyle.Top;
+        _vigorChart.Dock = DockStyle.Fill;
+        cell31.Controls.Add(_vigorChart);
+        cell31.Controls.Add(vigorLabel);
 
         measureGrid.Controls.Add(cell00, 0, 0);
         measureGrid.SetRowSpan(cell00, 2);
@@ -514,6 +521,13 @@ public partial class MainForm
         measureGrid.Controls.Add(cell31, 1, 3);
 
         _analysisPanel.Controls.Add(measureGrid);
+
+        _holisticDashboardHost = new HolisticDashboard.HolisticDashboardHost
+        {
+            Dock = DockStyle.Fill,
+            Visible = false
+        };
+        _analysisPanel.Controls.Add(_holisticDashboardHost);
 
         // 홀리스틱뷰 상단: 오라컴과 동일 "YYYY/MM/DD HH:mm:ss Color" (마지막에 추가해 상단에 표시)
         _sessionHeaderLabel = new Label
@@ -534,20 +548,24 @@ public partial class MainForm
         var pageMeasure = new TabPage("홀리스틱뷰") { Controls = { _tabMeasure } };
         var pageHistory = new TabPage("스펙트럼기록") { Controls = { _tabHistory } };
         var pageAnalysis = new TabPage("분석대시보드") { Controls = { _tabAnalysis } };
+        var pageAiAnalysis = new TabPage("AI분석") { Controls = { _tabAiAnalysis } };
+        var pageIntelligent = new TabPage("인텔리전트분석") { Controls = { _tabIntelligentAnalysis } };
         BuildCpaAnalysisDashboard();
+        BuildAiAnalysisDashboard();
+        BuildIntelligentAnalysisDashboard();
         _mainTabs.TabPages.Add(pageMeasure);
         _mainTabs.TabPages.Add(pageHistory);
         _mainTabs.TabPages.Add(pageAnalysis);
+        _mainTabs.TabPages.Add(pageAiAnalysis);
+        _mainTabs.TabPages.Add(pageIntelligent);
 
         _content.Padding = new Padding(12, 0, 8, 12);
-        // 헤더/힌트와 분리된 body — 최근 스펙트럼이 타이틀 옆에 붙지 않고 탭과 같은 높이
         var contentBody = new Panel
         {
             Dock = DockStyle.Fill,
             Padding = new Padding(0, 4, 0, 0)
         };
-        contentBody.Controls.Add(_mainTabs);            // Fill
-        contentBody.Controls.Add(_recentSpectrumGroup); // Right (탭 옆, 헤더 아래)
+        contentBody.Controls.Add(_mainTabs); // 전체 폭 사용 (최근 스펙트럼 제거)
         _content.Controls.Add(contentBody);             // Fill
         _content.Controls.Add(_hintLabel);              // Bottom
         _content.Controls.Add(_header);                 // Top

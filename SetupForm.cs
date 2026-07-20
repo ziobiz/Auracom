@@ -16,6 +16,9 @@ public class SetupForm : Form
     private RadioButton[] _radioSlots = null!;
     private PictureBox[] _thumbnailBoxes = null!;
     private PictureBox _themePreviewBox = null!;
+    private TextBox _brandNameText = null!;
+    private TextBox _brandCompanyText = null!;
+    private TextBox _brandFooterText = null!;
     private ComboBox _comboTimer = null!;
     private ComboBox _comboPort = null!;
     private ComboBox _comboVideo = null!;
@@ -454,13 +457,13 @@ public class SetupForm : Form
 
         _tabs.TabPages.Add(pageEmail);
 
-        // 테마 탭: 7가지 테마 선택 (화면 탭과 동일하게 선택 후 적용·확인 시 반영)
+        // 테마 탭: 홀리스틱뷰(기본) + 평면/지역 테마
         var pageTheme = new TabPage("테마");
         var themeTitle = new Label
         {
-            Text = "전체 UI 색톤(스킨)을 선택한 뒤 [적용] 또는 [확인]을 누르면 반영됩니다.",
+            Text = "홀리스틱뷰 C = 현재 저장 대시보드(권장). B = 동일 대시보드. 홀리스틱뷰 = 기존 그리드. [적용]/[확인] 시 반영.",
             Dock = DockStyle.Top,
-            Height = 28,
+            Height = 36,
             Font = new Font("Segoe UI", 9f),
             ForeColor = Color.FromArgb(80, 100, 130),
             Padding = new Padding(0, 0, 0, 8)
@@ -488,7 +491,11 @@ public class SetupForm : Form
             BorderStyle = BorderStyle.FixedSingle,
             BackColor = Color.Black
         };
-        var themes = new[] { AppTheme.Default, AppTheme.Futuristic, AppTheme.Innovative, AppTheme.Medical, AppTheme.SoutheastAsian, AppTheme.Chinese, AppTheme.Japanese };
+        var themes = new[]
+        {
+            AppTheme.HolisticView, AppTheme.HolisticViewB, AppTheme.HolisticViewC, AppTheme.Default, AppTheme.Futuristic, AppTheme.Innovative,
+            AppTheme.Medical, AppTheme.SoutheastAsian, AppTheme.Chinese, AppTheme.Japanese
+        };
         var currentTheme = ThemeConfig.GetCurrentTheme();
         RadioButton? lastThemeRadio = null;
         foreach (var t in themes)
@@ -517,6 +524,59 @@ public class SetupForm : Form
         pageTheme.Controls.Add(themeTitle);
         pageTheme.Controls.SetChildIndex(themeTitle, 0);
         _tabs.TabPages.Add(pageTheme);
+
+        // 브랜드 탭 (테마 옆)
+        var pageBrand = new TabPage("브랜드");
+        var brandTitle = new Label
+        {
+            Text = "솔루션 브랜드 정보입니다. 하단 상태줄에 표시되는 저작권 문구를 수정할 수 있습니다. [적용]/[확인] 시 반영.",
+            Dock = DockStyle.Top,
+            Height = 40,
+            Font = new Font("Segoe UI", 9f),
+            ForeColor = Color.FromArgb(80, 100, 130),
+            Padding = new Padding(0, 0, 0, 8)
+        };
+        var brandLayout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 2,
+            RowCount = 4,
+            Padding = new Padding(12, 8, 12, 8)
+        };
+        brandLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 120f));
+        brandLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        brandLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36f));
+        brandLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36f));
+        brandLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36f));
+        brandLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+
+        brandLayout.Controls.Add(new Label { Text = "브랜드명", AutoSize = true, Anchor = AnchorStyles.Left, Font = new Font("Segoe UI", 9f) }, 0, 0);
+        _brandNameText = new TextBox { Dock = DockStyle.Fill, Text = BrandConfig.GetBrandName() };
+        brandLayout.Controls.Add(_brandNameText, 1, 0);
+
+        brandLayout.Controls.Add(new Label { Text = "회사명", AutoSize = true, Anchor = AnchorStyles.Left, Font = new Font("Segoe UI", 9f) }, 0, 1);
+        _brandCompanyText = new TextBox { Dock = DockStyle.Fill, Text = BrandConfig.GetCompanyName() };
+        brandLayout.Controls.Add(_brandCompanyText, 1, 1);
+
+        brandLayout.Controls.Add(new Label { Text = "하단 표시 문구", AutoSize = true, Anchor = AnchorStyles.Left, Font = new Font("Segoe UI", 9f) }, 0, 2);
+        _brandFooterText = new TextBox { Dock = DockStyle.Fill, Text = BrandConfig.GetFooterText() };
+        brandLayout.Controls.Add(_brandFooterText, 1, 2);
+
+        var brandHint = new Label
+        {
+            Text = "예) © 2026 Auric by Ontheline Company. All rights reserved.\r\n메인 화면 하단에 표시됩니다.",
+            Dock = DockStyle.Fill,
+            ForeColor = Color.FromArgb(100, 120, 140),
+            Font = new Font("Segoe UI", 8.5f),
+            Padding = new Padding(0, 8, 0, 0)
+        };
+        brandLayout.Controls.Add(brandHint, 0, 3);
+        brandLayout.SetColumnSpan(brandHint, 2);
+
+        pageBrand.Controls.Add(brandLayout);
+        pageBrand.Controls.Add(brandTitle);
+        pageBrand.Controls.SetChildIndex(brandTitle, 0);
+        _tabs.TabPages.Add(pageBrand);
 
         // 현재 선택된 테마 기준으로 미리보기 초기화
         UpdateThemePreview(currentTheme);
@@ -571,6 +631,13 @@ public class SetupForm : Form
             // 3) 테마
             ApplyThemeIfSelected();
 
+            // 3b) 브랜드
+            BrandConfig.SetBrandName(_brandNameText.Text);
+            BrandConfig.SetCompanyName(_brandCompanyText.Text);
+            BrandConfig.SetFooterText(_brandFooterText.Text);
+            if (Owner is MainForm mainBrand)
+                mainBrand.RefreshBrandFooter();
+
             // 4) 이메일
             SaveEmailSettingsFromForm();
 
@@ -603,10 +670,10 @@ public class SetupForm : Form
             var tab = _tabs.SelectedIndex;
             if (tab == 3)
             {
-                ThemeConfig.SetCurrentTheme(AppTheme.Default);
+                ThemeConfig.SetCurrentTheme(ThemeConfig.DefaultTheme);
                 foreach (Control c in themeListPanel.Controls)
                 {
-                    if (c is RadioButton rb && rb.Tag is AppTheme theme && theme == AppTheme.Default)
+                    if (c is RadioButton rb && rb.Tag is AppTheme theme && theme == ThemeConfig.DefaultTheme)
                     {
                         rb.Checked = true;
                         break;
@@ -614,9 +681,22 @@ public class SetupForm : Form
                 }
                 if (Owner is MainForm main)
                     main.RefreshTheme();
-                UpdateThemePreview(AppTheme.Default);
-                MessageBox.Show(this, "기본 테마(처음 디자인)로 복원되었습니다.", "테마 복원", MessageBoxButtons.OK,
+                UpdateThemePreview(ThemeConfig.DefaultTheme);
+                MessageBox.Show(this, "기본 테마(홀리스틱뷰 C)로 복원되었습니다.", "테마 복원", MessageBoxButtons.OK,
                     MessageBoxIcon.Information);
+                return;
+            }
+
+            if (tab == 4)
+            {
+                BrandConfig.ResetToDefaults();
+                _brandNameText.Text = BrandConfig.DefaultBrandName;
+                _brandCompanyText.Text = BrandConfig.DefaultCompany;
+                _brandFooterText.Text = BrandConfig.DefaultFooter;
+                if (Owner is MainForm mainBrand)
+                    mainBrand.RefreshBrandFooter();
+                MessageBox.Show(this, "브랜드 정보를 기본값으로 복원했습니다.", "브랜드 복원",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
@@ -678,7 +758,7 @@ public class SetupForm : Form
     /// 선택한 테마에 해당하는 미리보기 이미지를 오른쪽 박스에 표시합니다.
     /// 실행 파일이 있는 폴더 아래 ThemePreviews 폴더에
     /// Default.png, Futuristic.png, Innovative.png, Medical.png,
-    /// SoutheastAsian.png, Chinese.png, Japanese.png 로 넣으면 됩니다.
+    /// SoutheastAsian.png, Chinese.png, Japanese.png, HolisticView.png 로 넣으면 됩니다.
     /// </summary>
     private void UpdateThemePreview(AppTheme theme)
     {

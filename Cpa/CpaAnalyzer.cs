@@ -1,4 +1,6 @@
 using System.Drawing;
+using System.Globalization;
+using System.Linq;
 using CalendarLib;
 
 namespace AuraComNext.Cpa;
@@ -106,8 +108,29 @@ public static class CpaAnalyzer
     {
         if (info == null) return null;
         if (string.IsNullOrWhiteSpace(info.BirthDate)) return null;
-        if (!DateTime.TryParse(info.BirthDate.Trim(), out var birth)) return null;
-        return Analyze(info.Name ?? "", birth, info.BirthIsLunar, leapMonth);
+
+        var s = info.BirthDate.Trim();
+        DateTime birth;
+        if (!DateTime.TryParseExact(s, new[] { "yyyy-MM-dd", "yyyy/MM/dd", "yyyy.MM.dd", "yyyyMMdd" },
+                System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None, out birth))
+        {
+            var digits = new string(s.Where(char.IsDigit).ToArray());
+            if (digits.Length >= 8 &&
+                DateTime.TryParseExact(digits.AsSpan(0, 8), "yyyyMMdd",
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None, out birth))
+            { }
+            else if (!DateTime.TryParse(s, System.Globalization.CultureInfo.CurrentCulture,
+                         System.Globalization.DateTimeStyles.AllowWhiteSpaces, out birth) &&
+                     !DateTime.TryParse(s, System.Globalization.CultureInfo.InvariantCulture,
+                         System.Globalization.DateTimeStyles.AllowWhiteSpaces, out birth))
+            {
+                return null;
+            }
+        }
+
+        return Analyze(info.Name ?? "", birth.Date, info.BirthIsLunar, leapMonth);
     }
 
     private static string SafeBranch(string sexagenary)

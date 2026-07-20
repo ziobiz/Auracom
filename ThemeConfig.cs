@@ -1,21 +1,24 @@
 using System.Drawing;
 using System.IO;
-using System.Text.Json;
 
 namespace AuraComNext;
 
 /// <summary>
-/// 앱 전체 톤/스킨 테마. 기본 + 6가지 (미래지향적, 혁신적인, 의료적, 동남아시아적, 중국적, 일본적).
+/// 앱 전체 톤/스킨 테마.
+/// HolisticView(홀리스틱뷰)가 기본 — 의사 3D 차트·오행 Balance UI.
 /// </summary>
 public enum AppTheme
 {
-    Default = 0,
-    Futuristic = 1,   // Cyberpunk, neon blue/purple
-    Innovative = 2,   // Apple, white/silver, teal
-    Medical = 3,      // MRI/CT, slate blue, alert red
-    SoutheastAsian = 4, // Spa, warm orange, deep green
-    Chinese = 5,      // Imperial red/gold on black
-    Japanese = 6      // Zen, washi, sakura, matcha
+    HolisticView = 0,      // 홀리스틱뷰 (기존 3D 그리드)
+    HolisticViewB = 1,     // 홀리스틱뷰 B (프로 대시보드)
+    Default = 2,           // 기본(평면)
+    Futuristic = 3,
+    Innovative = 4,
+    Medical = 5,
+    SoutheastAsian = 6,
+    Chinese = 7,
+    Japanese = 8,
+    HolisticViewC = 9      // 홀리스틱뷰 C — 현재 저장된 대시보드 스냅샷
 }
 
 /// <summary>
@@ -27,7 +30,7 @@ public class ThemeColors
     public Color ContentBackColor { get; set; }
     public Color HeaderBackColor { get; set; }
     public Color AnalysisPanelBackColor { get; set; }
-    public Color AccentColor { get; set; }           // 타이틀, 메인 버튼
+    public Color AccentColor { get; set; }
     public Color LabelForeColor { get; set; }
     public Color SidebarTitleForeColor { get; set; }
     public Color ButtonMenuBackColor { get; set; }
@@ -42,6 +45,9 @@ public class ThemeColors
 
 public static class ThemeConfig
 {
+    /// <summary>앱 최초/미설정 시 기본 테마 — 홀리스틱뷰 C (현재 저장 스냅샷).</summary>
+    public static AppTheme DefaultTheme => AppTheme.HolisticViewC;
+
     private static string GetConfigPath()
     {
         var dir = Path.Combine(
@@ -57,13 +63,16 @@ public static class ThemeConfig
         try
         {
             var path = GetConfigPath();
-            if (!File.Exists(path)) return AppTheme.Default;
+            if (!File.Exists(path)) return DefaultTheme;
             var s = File.ReadAllText(path).Trim();
+            // 구 이름 호환
+            if (string.Equals(s, "HolisticDashboard", StringComparison.OrdinalIgnoreCase))
+                return AppTheme.HolisticViewB;
             if (Enum.TryParse<AppTheme>(s, out var theme))
                 return theme;
         }
         catch { }
-        return AppTheme.Default;
+        return DefaultTheme;
     }
 
     public static void SetCurrentTheme(AppTheme theme)
@@ -76,18 +85,32 @@ public static class ThemeConfig
         catch { }
     }
 
+    /// <summary>홀리스틱뷰 테마: 의사 3D 차트·카드·오행 라벨 (기존 그리드).</summary>
+    public static bool UsesHolisticCharts(AppTheme theme) => theme == AppTheme.HolisticView;
+
+    public static bool UsesHolisticCharts() => UsesHolisticCharts(GetCurrentTheme());
+
+    /// <summary>홀리스틱뷰 B/C — 프로 대시보드 (C = 현재 저장된 레이아웃).</summary>
+    public static bool UsesHolisticDashboard(AppTheme theme) =>
+        theme == AppTheme.HolisticViewB || theme == AppTheme.HolisticViewC;
+
+    public static bool UsesHolisticDashboard() => UsesHolisticDashboard(GetCurrentTheme());
+
     public static string GetDisplayName(AppTheme theme)
     {
         return theme switch
         {
-            AppTheme.Default => "기본",
+            AppTheme.HolisticView => "홀리스틱뷰",
+            AppTheme.HolisticViewB => "홀리스틱뷰 B",
+            AppTheme.HolisticViewC => "홀리스틱뷰 C",
+            AppTheme.Default => "기본(평면)",
             AppTheme.Futuristic => "미래지향적",
             AppTheme.Innovative => "혁신적인",
             AppTheme.Medical => "의료적",
             AppTheme.SoutheastAsian => "동남아시아적",
             AppTheme.Chinese => "중국적",
             AppTheme.Japanese => "일본적",
-            _ => "기본"
+            _ => "홀리스틱뷰 C"
         };
     }
 
@@ -95,16 +118,15 @@ public static class ThemeConfig
     {
         return theme switch
         {
-            // 1. 미래지향적 (Futuristic) – Cyberpunk, Neon Blue/Purple, Deep Black
             AppTheme.Futuristic => new ThemeColors
             {
-                SidebarBackColor = Color.FromArgb(8, 10, 24),       // 거의 블랙 네이비
-                ContentBackColor = Color.FromArgb(4, 6, 16),        // 중앙 배경 – 딥 블랙
-                HeaderBackColor = Color.FromArgb(16, 18, 40),       // 상단 헤더
+                SidebarBackColor = Color.FromArgb(8, 10, 24),
+                ContentBackColor = Color.FromArgb(4, 6, 16),
+                HeaderBackColor = Color.FromArgb(16, 18, 40),
                 AnalysisPanelBackColor = Color.FromArgb(14, 16, 36),
-                AccentColor = Color.FromArgb(0, 210, 255),          // 네온 블루 포인트
-                LabelForeColor = Color.FromArgb(190, 210, 255),     // 밝은 블루 텍스트
-                SidebarTitleForeColor = Color.FromArgb(180, 120, 255), // 네온 퍼플 + 블루
+                AccentColor = Color.FromArgb(0, 210, 255),
+                LabelForeColor = Color.FromArgb(190, 210, 255),
+                SidebarTitleForeColor = Color.FromArgb(180, 120, 255),
                 ButtonMenuBackColor = Color.FromArgb(24, 26, 60),
                 ButtonMenuForeColor = Color.FromArgb(210, 225, 255),
                 ListBackColor = Color.FromArgb(12, 14, 32),
@@ -115,17 +137,16 @@ public static class ThemeConfig
                 HintForeColor = Color.FromArgb(150, 170, 230)
             },
 
-            // 2. 혁신적인 (Innovative) – Apple 스타일, White/Silver + Electric Teal
             AppTheme.Innovative => new ThemeColors
             {
-                SidebarBackColor = Color.FromArgb(246, 247, 250),   // 옅은 그레이(사이드)
-                ContentBackColor = Color.FromArgb(252, 253, 255),   // 거의 순백
-                HeaderBackColor = Color.FromArgb(245, 246, 250),    // 상단 헤더
+                SidebarBackColor = Color.FromArgb(246, 247, 250),
+                ContentBackColor = Color.FromArgb(252, 253, 255),
+                HeaderBackColor = Color.FromArgb(245, 246, 250),
                 AnalysisPanelBackColor = Color.FromArgb(248, 249, 253),
-                AccentColor = Color.FromArgb(0, 185, 170),          // Electric Teal
+                AccentColor = Color.FromArgb(0, 185, 170),
                 LabelForeColor = Color.FromArgb(60, 65, 78),
                 SidebarTitleForeColor = Color.FromArgb(40, 45, 58),
-                ButtonMenuBackColor = Color.FromArgb(235, 238, 244),// 실버 톤 버튼
+                ButtonMenuBackColor = Color.FromArgb(235, 238, 244),
                 ButtonMenuForeColor = Color.FromArgb(40, 45, 58),
                 ListBackColor = Color.FromArgb(249, 251, 254),
                 ListForeColor = Color.FromArgb(60, 65, 78),
@@ -135,14 +156,13 @@ public static class ThemeConfig
                 HintForeColor = Color.FromArgb(115, 125, 138)
             },
 
-            // 3. 의료적 (Medical) – Dark Grey, Slate Blue + Alert Red
             AppTheme.Medical => new ThemeColors
             {
-                SidebarBackColor = Color.FromArgb(34, 38, 44),       // 사이드 다크 그레이
-                ContentBackColor = Color.FromArgb(40, 44, 52),       // 중앙 배경
-                HeaderBackColor = Color.FromArgb(36, 40, 48),        // 헤더
+                SidebarBackColor = Color.FromArgb(34, 38, 44),
+                ContentBackColor = Color.FromArgb(40, 44, 52),
+                HeaderBackColor = Color.FromArgb(36, 40, 48),
                 AnalysisPanelBackColor = Color.FromArgb(38, 42, 52),
-                AccentColor = Color.FromArgb(90, 140, 200),          // 슬레이트 블루
+                AccentColor = Color.FromArgb(90, 140, 200),
                 LabelForeColor = Color.FromArgb(210, 215, 225),
                 SidebarTitleForeColor = Color.FromArgb(170, 190, 215),
                 ButtonMenuBackColor = Color.FromArgb(52, 58, 68),
@@ -151,18 +171,17 @@ public static class ThemeConfig
                 ListForeColor = Color.FromArgb(210, 215, 225),
                 GroupBoxForeColor = Color.FromArgb(175, 190, 210),
                 WelcomePanelBackColor = Color.FromArgb(42, 46, 56),
-                ChartBackColor = Color.FromArgb(32, 36, 44),         // 그래프 배경
-                HintForeColor = Color.FromArgb(160, 170, 188)        // 설명 텍스트
+                ChartBackColor = Color.FromArgb(32, 36, 44),
+                HintForeColor = Color.FromArgb(160, 170, 188)
             },
 
-            // 4. 동남아시아적 (Southeast Asian) – Tropical Spa, Warm Orange/Gold + Deep Green
             AppTheme.SoutheastAsian => new ThemeColors
             {
-                SidebarBackColor = Color.FromArgb(158, 92, 40),      // 따뜻한 우드/오렌지
-                ContentBackColor = Color.FromArgb(236, 190, 120),    // 메인 오렌지
+                SidebarBackColor = Color.FromArgb(158, 92, 40),
+                ContentBackColor = Color.FromArgb(236, 190, 120),
                 HeaderBackColor = Color.FromArgb(204, 128, 52),
                 AnalysisPanelBackColor = Color.FromArgb(192, 130, 70),
-                AccentColor = Color.FromArgb(10, 120, 70),           // 딥 그린 포인트
+                AccentColor = Color.FromArgb(10, 120, 70),
                 LabelForeColor = Color.FromArgb(255, 245, 232),
                 SidebarTitleForeColor = Color.FromArgb(255, 252, 240),
                 ButtonMenuBackColor = Color.FromArgb(145, 84, 38),
@@ -175,18 +194,17 @@ public static class ThemeConfig
                 HintForeColor = Color.FromArgb(255, 232, 210)
             },
 
-            // 5. 중국적 (Chinese) – Imperial Red & Gold on Dark
             AppTheme.Chinese => new ThemeColors
             {
-                SidebarBackColor = Color.FromArgb(24, 16, 18),        // 매우 어두운 붉은 블랙
+                SidebarBackColor = Color.FromArgb(24, 16, 18),
                 ContentBackColor = Color.FromArgb(30, 22, 24),
                 HeaderBackColor = Color.FromArgb(36, 24, 26),
                 AnalysisPanelBackColor = Color.FromArgb(32, 24, 26),
-                AccentColor = Color.FromArgb(220, 180, 60),           // 골드 포인트
+                AccentColor = Color.FromArgb(220, 180, 60),
                 LabelForeColor = Color.FromArgb(235, 220, 205),
-                SidebarTitleForeColor = Color.FromArgb(210, 80, 70),  // 임페리얼 레드
-                ButtonMenuBackColor = Color.FromArgb(70, 32, 32),     // 짙은 레드 버튼
-                ButtonMenuForeColor = Color.FromArgb(235, 210, 170),  // 골드 텍스트
+                SidebarTitleForeColor = Color.FromArgb(210, 80, 70),
+                ButtonMenuBackColor = Color.FromArgb(70, 32, 32),
+                ButtonMenuForeColor = Color.FromArgb(235, 210, 170),
                 ListBackColor = Color.FromArgb(40, 26, 28),
                 ListForeColor = Color.FromArgb(235, 220, 205),
                 GroupBoxForeColor = Color.FromArgb(210, 80, 70),
@@ -195,17 +213,16 @@ public static class ThemeConfig
                 HintForeColor = Color.FromArgb(195, 180, 165)
             },
 
-            // 6. 일본적 (Japanese) – Zen, Washi Off-white, Ink Black, Sakura & Matcha accents
             AppTheme.Japanese => new ThemeColors
             {
-                SidebarBackColor = Color.FromArgb(249, 243, 235),     // 와시지 느낌
+                SidebarBackColor = Color.FromArgb(249, 243, 235),
                 ContentBackColor = Color.FromArgb(253, 249, 243),
                 HeaderBackColor = Color.FromArgb(252, 247, 240),
                 AnalysisPanelBackColor = Color.FromArgb(251, 247, 242),
-                AccentColor = Color.FromArgb(124, 150, 90),           // 말차 그린
-                LabelForeColor = Color.FromArgb(38, 36, 32),          // 먹색 텍스트
+                AccentColor = Color.FromArgb(124, 150, 90),
+                LabelForeColor = Color.FromArgb(38, 36, 32),
                 SidebarTitleForeColor = Color.FromArgb(46, 44, 40),
-                ButtonMenuBackColor = Color.FromArgb(244, 236, 230),  // 연한 사쿠라 톤
+                ButtonMenuBackColor = Color.FromArgb(244, 236, 230),
                 ButtonMenuForeColor = Color.FromArgb(46, 44, 40),
                 ListBackColor = Color.FromArgb(253, 248, 244),
                 ListForeColor = Color.FromArgb(38, 36, 32),
@@ -214,7 +231,29 @@ public static class ThemeConfig
                 ChartBackColor = Color.FromArgb(255, 252, 248),
                 HintForeColor = Color.FromArgb(104, 98, 92)
             },
-            _ => new ThemeColors // Default
+
+            // 홀리스틱뷰 B — 라이트 그레이/블루 의료 UI
+            AppTheme.HolisticViewB or AppTheme.HolisticViewC => new ThemeColors
+            {
+                SidebarBackColor = Color.FromArgb(232, 238, 246),
+                ContentBackColor = Color.FromArgb(236, 242, 250),
+                HeaderBackColor = Color.FromArgb(242, 246, 252),
+                AnalysisPanelBackColor = Color.FromArgb(230, 238, 248),
+                AccentColor = Color.FromArgb(45, 145, 165),
+                LabelForeColor = Color.FromArgb(50, 72, 95),
+                SidebarTitleForeColor = Color.FromArgb(40, 90, 120),
+                ButtonMenuBackColor = Color.FromArgb(218, 228, 240),
+                ButtonMenuForeColor = Color.FromArgb(45, 70, 95),
+                ListBackColor = Color.FromArgb(244, 248, 252),
+                ListForeColor = Color.FromArgb(50, 72, 95),
+                GroupBoxForeColor = Color.FromArgb(50, 90, 120),
+                WelcomePanelBackColor = Color.FromArgb(240, 246, 252),
+                ChartBackColor = Color.FromArgb(250, 252, 255),
+                HintForeColor = Color.FromArgb(110, 130, 150)
+            },
+
+            // HolisticView + Default(평면): 동일 라이트 팔레트 (차이는 차트 스타일)
+            _ => new ThemeColors
             {
                 SidebarBackColor = Color.FromArgb(238, 241, 245),
                 ContentBackColor = Color.FromArgb(250, 252, 255),
