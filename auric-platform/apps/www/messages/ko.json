@@ -1,0 +1,89 @@
+{
+  "meta": {
+    "siteName": "Auricism",
+    "productName": "Auric",
+    "tagline": "Auric · Aura Analysis"
+  },
+  "nav": {
+    "home": "홈",
+    "company": "회사소개",
+    "about": "회사 개요",
+    "contact": "문의",
+    "product": "제품",
+    "productAi": "AI 분석",
+    "partners": "파트너",
+    "join": "가맹 안내",
+    "pricing": "요금",
+    "support": "고객지원",
+    "faq": "FAQ",
+    "privacy": "개인정보처리방침",
+    "terms": "이용약관",
+    "login": "운영 로그인",
+    "menu": "메뉴"
+  },
+  "home": {
+    "heroTitle": "사람의 기운을 읽고,\n케어의 방향을 제시합니다",
+    "heroSub": "Auricism은 Auric 솔루션의 웹 서비스입니다. 데스크톱 측정과 웹 운영을 하나로 연결합니다.",
+    "ctaPrimary": "제품 살펴보기",
+    "ctaSecondary": "파트너 문의",
+    "feat1Title": "정밀 측정",
+    "feat1Body": "Auric 데스크톱과 연동된 측정·시각화 워크플로",
+    "feat2Title": "운영 체계",
+    "feat2Body": "본사·총판·가맹점 계층과 과금·권한을 한곳에서",
+    "feat3Title": "AI 분석",
+    "feat3Body": "서버 측 LLM 기반 Intelligent / AI 리포트 (준비 중)"
+  },
+  "company": {
+    "aboutTitle": "회사 개요",
+    "aboutBody": "Auricism은 Auric 아우라 케어 솔루션을 위한 웹 서비스입니다. 측정 장비·Auric 소프트웨어·웹 운영시스템을 통합해 파트너사와 가맹점이 안정적으로 서비스를 제공할 수 있도록 지원합니다.",
+    "contactTitle": "문의하기",
+    "contactBody": "도입·파트너십·기술 지원은 아래로 문의해 주세요.",
+    "email": "contact@auricism.com",
+    "web": "https://auricism.com"
+  },
+  "product": {
+    "title": "제품 · Auric",
+    "body": "측정(데스크톱) → 분석 → 상담 → 웹 운영까지 Auric 제품군으로 연결됩니다. 웹 서비스는 Auricism에서 제공합니다.",
+    "desktopTitle": "Auric Desktop",
+    "desktopBody": "측정·Holistic View·차트 분석·고객 관리",
+    "opsTitle": "Auricism Ops",
+    "opsBody": "조직·가맹·과금·AI 사용량 관리 콘솔",
+    "aiTitle": "Auric AI / Intelligent",
+    "aiBody": "서버에서 LLM을 호출하는 사용량 기반 분석 서비스입니다. API 키는 가맹점에 배포되지 않습니다.",
+    "aiNote": "현재 웹 API 연동 개발 중이며, Auric 데스크톱에는 플레이스홀더 탭이 준비되어 있습니다."
+  },
+  "partners": {
+    "title": "파트너",
+    "body": "총판·지사·대리점·영업점·가맹점 구조로 확장합니다. 가맹점(B2B)만 과금 대상이며, 환자/고객은 과금하지 않습니다.",
+    "joinTitle": "가맹 안내",
+    "joinBody": "가맹 신청 및 온보딩은 Auricism 운영시스템에서 진행됩니다. 사전 문의는 contact@auricism.com 으로 보내 주세요.",
+    "joinCta": "운영시스템 열기"
+  },
+  "pricing": {
+    "title": "요금 안내",
+    "body": "가맹점 단위로 선불·정액 무제한·건당 과금 모드를 지원합니다. Auric AI·Intelligent 분석은 코인/사용량으로 별도 과금할 수 있습니다.",
+    "prepaid": "선불",
+    "flat": "정액 무제한",
+    "perUse": "건당",
+    "note": "상세 요율은 본사 정책 및 총판 계약에 따릅니다."
+  },
+  "support": {
+    "faqTitle": "자주 묻는 질문",
+    "q1": "환자도 계정 요금이 있나요?",
+    "a1": "아니요. 과금은 가맹점(B2B) 단위입니다.",
+    "q2": "AI 분석은 어디서 실행되나요?",
+    "a2": "Auricism 서버에서 LLM을 호출합니다. 가맹점에 API 키를 배포하지 않습니다.",
+    "q3": "다국어를 지원하나요?",
+    "a3": "홈페이지와 운영 콘솔 모두 주요 언어를 지원합니다."
+  },
+  "legal": {
+    "privacyTitle": "개인정보처리방침",
+    "privacyBody": "본 문서는 초안입니다. 서비스 정식 오픈 전 법적 검토를 거쳐 확정됩니다. 문의: contact@auricism.com",
+    "termsTitle": "이용약관",
+    "termsBody": "본 문서는 초안입니다. 파트너·가맹 계약 조건은 별도 서면 계약을 따릅니다."
+  },
+  "footer": {
+    "rights": "© Auric · Auricism. All rights reserved.",
+    "ops": "운영시스템"
+  }
+}

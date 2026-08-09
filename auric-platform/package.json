@@ -1,0 +1,16 @@
+{
+  "name": "auric-platform",
+  "private": true,
+  "workspaces": [
+    "apps/*"
+  ],
+  "scripts": {
+    "dev:www": "npm run dev -w @auric/www",
+    "dev:ops": "npm run dev -w @auric/ops",
+    "dev:api": "npm run dev -w @auric/api",
+    "build": "npm run build -w @auric/www && npm run build -w @auric/ops && npm run build -w @auric/api",
+    "build:www": "npm run build -w @auric/www",
+    "build:ops": "npm run build -w @auric/ops",
+    "build:api": "npm run build -w @auric/api"
+  }
+}

@@ -1,0 +1,58 @@
+{
+  "appName": "Auricism Ops",
+  "login": {
+    "title": "운영시스템 로그인",
+    "id": "아이디",
+    "password": "비밀번호",
+    "submit": "로그인",
+    "hint": "데모: admin / admin (서버 API)"
+  },
+  "nav": {
+    "dashboard": "대시보드",
+    "organizations": "조직",
+    "merchants": "가맹점",
+    "billing": "과금",
+    "ai": "AI / Intelligent",
+    "hqPolicy": "본사 정책",
+    "hqAccess": "접근·권한",
+    "hqOrgColumns": "조직항목",
+    "hqCommission": "수수료·리스크",
+    "hqPlatform": "플랫폼",
+    "hqOps": "운영관리",
+    "users": "사용자",
+    "logout": "로그아웃",
+    "collapse": "접기",
+    "expand": "펼치기"
+  },
+  "pages": {
+    "dashboardTitle": "대시보드",
+    "dashboardBody": "조직·가맹·과금·AI 사용량 요약이 여기에 표시됩니다. (골격)",
+    "organizationsTitle": "조직 관리",
+    "organizationsBody": "본사 → 총판 → 지사 → 대리점 → 영업점 → 가맹점 계층 트리 (골격)",
+    "merchantsTitle": "가맹점",
+    "merchantsBody": "가맹점 목록·이관·상태. 본사는 전 가맹 이관, 총판은 하위 트리 내 이관 (골격)",
+    "billingTitle": "과금",
+    "billingBody": "선불 / 정액무제한 / 건당 모드 및 코인·사용량 (골격)",
+    "aiTitle": "AI / Intelligent",
+    "aiBody": "서버 LLM 호출 사용량·한도·모델 정책 (골격). API 키는 서버에만 보관.",
+    "hqPolicyTitle": "본사 정책",
+    "hqPolicyBody": "접근·권한, 조직항목, 수수료·리스크, 플랫폼(도메인·SSL), 운영관리",
+    "hqAccessTitle": "접근·권한",
+    "hqAccessBody": "역할·메뉴 권한 정책 (골격)",
+    "hqOrgColumnsTitle": "조직항목",
+    "hqOrgColumnsBody": "조직 마스터 컬럼·필수값 정책 (골격)",
+    "hqCommissionTitle": "수수료·리스크",
+    "hqCommissionBody": "수수료 배분·리스크 한도 (골격)",
+    "hqPlatformTitle": "플랫폼",
+    "hqPlatformBody": "도메인·SSL·배포 상태 (골격)",
+    "hqOpsTitle": "운영관리",
+    "hqOpsBody": "점검·공지·배치 작업 (골격)",
+    "usersTitle": "사용자",
+    "usersBody": "운영 계정 목록 (골격)",
+    "comingSoon": "준비 중 — API 연동 후 활성화됩니다."
+  },
+  "session": {
+    "role": "SUPER_ADMIN",
+    "org": "Auric HQ"
+  }
+}

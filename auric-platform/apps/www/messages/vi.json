@@ -1,0 +1,89 @@
+{
+  "meta": {
+    "siteName": "Auricism",
+    "productName": "Auric",
+    "tagline": "Auric · Aura Analysis"
+  },
+  "nav": {
+    "home": "Home",
+    "company": "Company",
+    "about": "About",
+    "contact": "Contact",
+    "product": "Product",
+    "productAi": "AI Analysis",
+    "partners": "Partners",
+    "join": "Join",
+    "pricing": "Pricing",
+    "support": "Support",
+    "faq": "FAQ",
+    "privacy": "Privacy",
+    "terms": "Terms",
+    "login": "Ops Login",
+    "menu": "Menu"
+  },
+  "home": {
+    "heroTitle": "Read the aura.\nGuide the care.",
+    "heroSub": "Auricism is the web service for the Auric solution — connecting desktop capture with web operations.",
+    "ctaPrimary": "Explore product",
+    "ctaSecondary": "Partner inquiry",
+    "feat1Title": "Precise capture",
+    "feat1Body": "Measurement and visualization workflows with Auric Desktop",
+    "feat2Title": "Ops hierarchy",
+    "feat2Body": "HQ, distributors, and merchants with billing and roles in one place",
+    "feat3Title": "AI analysis",
+    "feat3Body": "Server-side LLM Intelligent / AI reports (coming soon)"
+  },
+  "company": {
+    "aboutTitle": "About",
+    "aboutBody": "Auricism is the web service for Auric aura-care solutions. We unify devices, Auric software, and web ops so partners and merchants can deliver services reliably.",
+    "contactTitle": "Contact",
+    "contactBody": "For adoption, partnership, or technical support, reach us below.",
+    "email": "contact@auricism.com",
+    "web": "https://auricism.com"
+  },
+  "product": {
+    "title": "Product · Auric",
+    "body": "From desktop measurement to counseling and web operations — the Auric product family. Web services are delivered on Auricism.",
+    "desktopTitle": "Auric Desktop",
+    "desktopBody": "Capture, Holistic View, chart analysis, customer management",
+    "opsTitle": "Auricism Ops",
+    "opsBody": "Organization, merchant, billing, and AI usage console",
+    "aiTitle": "Auric AI / Intelligent",
+    "aiBody": "Usage-based analysis calling LLMs on our servers. API keys are never shipped to merchants.",
+    "aiNote": "Web API integration is in progress; Auric Desktop tabs are placeholders for now."
+  },
+  "partners": {
+    "title": "Partners",
+    "body": "Expand through distributor → branch → agency → sales → merchant. Only merchants (B2B) are billed; patients are not.",
+    "joinTitle": "Join as a merchant",
+    "joinBody": "Onboarding runs in the Auricism ops console. For pre-sales, email contact@auricism.com.",
+    "joinCta": "Open ops"
+  },
+  "pricing": {
+    "title": "Pricing",
+    "body": "Per merchant: prepaid, flat unlimited, or per-use. Auric AI and Intelligent can be billed separately as coins/usage.",
+    "prepaid": "Prepaid",
+    "flat": "Flat unlimited",
+    "perUse": "Per use",
+    "note": "Rates follow HQ policy and distributor contracts."
+  },
+  "support": {
+    "faqTitle": "FAQ",
+    "q1": "Are patients billed?",
+    "a1": "No. Billing is merchant (B2B) only.",
+    "q2": "Where does AI run?",
+    "a2": "On Auricism servers. Merchants never receive LLM API keys.",
+    "q3": "Is the site multilingual?",
+    "a3": "Yes — homepage and ops support major locales."
+  },
+  "legal": {
+    "privacyTitle": "Privacy Policy",
+    "privacyBody": "Draft document. Final legal review before full launch. Contact: contact@auricism.com",
+    "termsTitle": "Terms of Use",
+    "termsBody": "Draft document. Partner and merchant terms follow written contracts."
+  },
+  "footer": {
+    "rights": "© Auric · Auricism. All rights reserved.",
+    "ops": "Ops console"
+  }
+}

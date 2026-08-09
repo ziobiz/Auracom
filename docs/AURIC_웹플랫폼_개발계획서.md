@@ -4,7 +4,8 @@
 |------|------|
 | 문서 버전 | v1.1 |
 | 작성일 | 2026-08-09 |
-| 관련 제품 | AURIC (AuraComNext) 데스크톱 + 웹(홈페이지 & 운영시스템) |
+| 관련 제품 | **Auric** (데스크톱·상품) + 웹 서비스 **Auricism** (홈페이지·운영·API). 코드베이스: AuraComNext |
+| 명칭 규칙 | 상품/솔루션 = **Auric** · 웹 서비스 = **Auricism** · 레거시 오라컴 호환 코드명 AuraCom은 UI에 사용하지 않음 |
 | 참조 저장소 | [ziobiz/PG](https://github.com/ziobiz/PG), [ziobiz/Crypto](https://github.com/ziobiz/Crypto) |
 | 전제 | **유료 서버·도메인·SSL 환경 구축 완료 후** 본 개발 착수 |
 | 웹 구성 | **① 홈페이지(제품·회사 소개)** + **② 운영 시스템(조직·과금·AI)** |

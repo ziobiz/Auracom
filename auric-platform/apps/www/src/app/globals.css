@@ -1,0 +1,48 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg: #f4f7f6;
+  --ink: #1a2b2a;
+  --muted: #5a6e6c;
+  --brand: #1f7471;
+  --brand-soft: #d5f0ed;
+  --line: #d5e0de;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  color: var(--ink);
+  background:
+    radial-gradient(1200px 600px at 10% -10%, #d5f0ed 0%, transparent 55%),
+    radial-gradient(900px 500px at 100% 0%, #e8f2f0 0%, transparent 50%),
+    linear-gradient(180deg, #f7faf9 0%, #eef3f2 100%);
+  font-family: "Pretendard Variable", Pretendard, "Noto Sans KR", system-ui, sans-serif;
+  min-height: 100%;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.container-page {
+  @apply mx-auto w-full max-w-6xl px-4 sm:px-6 lg:px-8;
+}
+
+.btn-primary {
+  @apply inline-flex items-center justify-center rounded-md bg-brand-700 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-brand-800;
+}
+
+.btn-ghost {
+  @apply inline-flex items-center justify-center rounded-md border border-[var(--line)] bg-white/70 px-5 py-2.5 text-sm font-semibold text-[var(--ink)] backdrop-blur transition hover:bg-white;
+}
+
+.card-soft {
+  @apply rounded-xl border border-[var(--line)] bg-white/80 p-5 shadow-sm backdrop-blur;
+}

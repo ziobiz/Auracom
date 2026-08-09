@@ -1,0 +1,59 @@
+{
+  "appName": "Auricism Ops",
+  "login": {
+    "title": "Ops Login",
+    "id": "User ID",
+    "password": "Password",
+    "submit": "Sign in",
+    "hint": "Demo: admin / admin (server API)"
+  },
+  "nav": {
+    "dashboard": "Dashboard",
+    "organizations": "Organizations",
+    "merchants": "Merchants",
+    "billing": "Billing",
+    "ai": "AI / Intelligent",
+    "hqPolicy": "HQ Policy",
+    "hqAccess": "Access & roles",
+    "hqOrgColumns": "Org columns",
+    "hqCommission": "Fees & risk",
+    "hqPlatform": "Platform",
+    "hqOps": "Ops admin",
+    "users": "Users",
+    "logout": "Sign out",
+    "collapse": "Collapse",
+    "expand": "Expand"
+  },
+  "pages": {
+    "dashboardTitle": "Dashboard",
+    "dashboardBody": "Org, merchant, billing, and AI usage summaries will appear here. (skeleton)",
+    "organizationsTitle": "Organizations",
+    "organizationsBody": "HQ ??distributor ??branch ??agency ??sales ??merchant tree (skeleton)",
+    "merchantsTitle": "Merchants",
+    "merchantsBody": "List, transfer, status. HQ can move any merchant; distributors only within subtree (skeleton)",
+    "billingTitle": "Billing",
+    "billingBody": "Prepaid / flat unlimited / per-use and coin usage (skeleton)",
+    "aiTitle": "AI / Intelligent",
+    "aiBody": "Server LLM usage, limits, model policy (skeleton). Keys stay on our servers only.",
+    "hqPolicyTitle": "HQ Policy",
+    "hqPolicyBody": "Access, org columns, fees/risk, platform (domain/SSL), ops admin",
+    "hqAccessTitle": "Access & roles",
+    "hqAccessBody": "Role and menu policy (skeleton)",
+    "hqOrgColumnsTitle": "Org columns",
+    "hqOrgColumnsBody": "Organization master field policy (skeleton)",
+    "hqCommissionTitle": "Fees & risk",
+    "hqCommissionBody": "Fee split and risk limits (skeleton)",
+    "hqPlatformTitle": "Platform",
+    "hqPlatformBody": "Domain, SSL, deploy status (skeleton)",
+    "hqOpsTitle": "Ops admin",
+    "hqOpsBody": "Maintenance, notices, batch jobs (skeleton)",
+    "usersTitle": "Users",
+    "usersBody": "Ops accounts (skeleton)",
+    "comingSoon": "Coming soon ??enabled after API integration."
+  },
+  "session": {
+    "role": "SUPER_ADMIN",
+    "org": "Auric HQ"
+  }
+}
+
