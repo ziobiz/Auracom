@@ -19,6 +19,9 @@ _run_test.*
 *.log
 Serial/*.dmswks9
 
+# Agent deploy credentials (never commit)
+.deploy/
+
 "utill/\353\223\261\353\241\235\355\224\204\353\241\234\352\267\270\353\236\250\354\206\214\354\212\244/R000848248.env"
 
 utill/
