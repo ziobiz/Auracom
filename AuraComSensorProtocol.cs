@@ -1,5 +1,5 @@
 using System.Globalization;
-using System.IO.Ports;
+using System.IO;
 using System.Text;
 using System.Threading;
 
@@ -47,17 +47,42 @@ public static class AuraComSensorProtocol
         public string? Echo { get; init; }
         /// <summary>센서가 보낸 비샘플 문구 (예: TIME-OUT).</summary>
         public string? DeviceMessage { get; init; }
-        /// <summary>양손 미접촉(5초 내 샘플 없음 / TIME-OUT).</summary>
+        /// <summary>양손 미접촉(센서 TIME-OUT / NO_CONTACT). LINK_SILENCE와 혼동 금지.</summary>
         public bool IsHandContactFailure =>
-            (DeviceMessage?.Contains("TIME-OUT", StringComparison.OrdinalIgnoreCase) == true) ||
-            (DeviceMessage?.Contains("NO_CONTACT", StringComparison.OrdinalIgnoreCase) == true) ||
-            (Error != null && (
-                Error.Contains("both hands", StringComparison.OrdinalIgnoreCase) ||
-                Error.Contains("양손 접촉", StringComparison.Ordinal) ||
-                Error.Contains("TIME-OUT", StringComparison.OrdinalIgnoreCase)));
+            DeviceMessage != null && (
+                DeviceMessage.Contains("TIME-OUT", StringComparison.OrdinalIgnoreCase) ||
+                DeviceMessage.Contains("TIMEOUT", StringComparison.OrdinalIgnoreCase) ||
+                DeviceMessage.Contains("NO_CONTACT", StringComparison.OrdinalIgnoreCase));
     }
 
-    /// <summary>포트가 열려 있는지·센서에 접근 가능한지 확인 (짧은 open/close).</summary>
+    /// <summary>
+    /// System.IO.Ports는 포트명을 검증하므로 <c>COMn</c> 평문만 사용한다.
+    /// (<c>\\.\COMn</c> 은 ArgumentException을 유발하는 경우가 많음)
+    /// </summary>
+    public static string NormalizePortName(string portName)
+    {
+        var p = SerialPortCatalog.ExtractComName(portName);
+        if (p.StartsWith(@"\\.\", StringComparison.OrdinalIgnoreCase))
+            p = p.Substring(4);
+        return p.ToUpperInvariant();
+    }
+
+    /// <summary>
+    /// 센서 포트 Open.
+    /// USB-UART: DTR/RTS는 Open 이후 (CH340 완화).
+    /// CH340: .NET SerialPort가 실패하면 Win32 CreateFile 폴백.
+    /// Bluetooth SPP(BT578 등): DTR/RTS 사용 안 함, 긴 settle·재시도 (RFCOMM).
+    /// </summary>
+    public static SensorSerialPort OpenSensorPort(
+        string portName,
+        int readTimeoutMs = 500,
+        int writeTimeoutMs = 2000,
+        int settleMs = 200)
+    {
+        return SensorSerialPort.Open(portName, readTimeoutMs, writeTimeoutMs, settleMs);
+    }
+
+    /// <summary>포트가 열려 있는지·센서에 접근 가능한지 확인.</summary>
     public static bool TryCheckPortConnected(string portName, out string? error)
     {
         error = null;
@@ -67,37 +92,85 @@ public static class AuraComSensorProtocol
             return false;
         }
 
-        var available = SerialPort.GetPortNames();
-        if (!available.Any(p => string.Equals(p, portName, StringComparison.OrdinalIgnoreCase)))
+        var raw = SerialPortCatalog.ExtractComName(portName);
+        if (SerialPortCatalog.HasComPortConflict(raw, out var conflictDetail))
         {
-            error = AuraComUiMessages.CheckCommCable;
+            error = AuraComUiMessages.CheckCommCableComConflict + "\n\n" + conflictDetail;
             return false;
         }
 
+        if (!SerialPortCatalog.IsListedAsOpenable(raw))
+        {
+            var entry = SerialPortCatalog.Find(raw);
+            error = entry?.Kind == SerialPortCatalog.PortKind.BluetoothSpp
+                ? AuraComUiMessages.CheckCommCableBluetoothZombie
+                : AuraComUiMessages.CheckCommCable;
+            return false;
+        }
+
+        if (SerialPortCatalog.IsBluetoothIncoming(raw))
+        {
+            error = AuraComUiMessages.CheckCommCableBluetoothIncoming;
+            return false;
+        }
+
+        // BT SPP Outgoing: Open→즉시 Close 하면 RFCOMM이 깨질 수 있어 목록 확인만
+        if (SerialPortCatalog.IsBluetoothSerialPort(raw))
+            return true;
+
         try
         {
-            using var port = new SerialPort(portName, BaudRate, Parity.None, 8, StopBits.One)
-            {
-                ReadTimeout = 300,
-                WriteTimeout = 500,
-                Handshake = Handshake.None,
-                DtrEnable = true,
-                RtsEnable = true
-            };
-            port.Open();
+            using var port = OpenSensorPort(raw, readTimeoutMs: 300, writeTimeoutMs: 500, settleMs: 80);
             port.Close();
             return true;
         }
         catch (UnauthorizedAccessException)
         {
-            error = AuraComUiMessages.CheckCommCable;
+            error = AuraComUiMessages.CheckCommCableBusy;
             return false;
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            error = AuraComUiMessages.CheckCommCable;
+            error = FormatPortOpenError(ex, raw);
             return false;
         }
+    }
+
+    /// <summary>CH340 / Bluetooth SPP Open 실패 시 상세 메시지.</summary>
+    public static string FormatPortOpenError(Exception ex, string? portName = null)
+    {
+        var msg = ex.Message ?? "";
+        var isBt = !string.IsNullOrWhiteSpace(portName) && SerialPortCatalog.IsBluetoothSerialPort(portName);
+        var isCh340 = !string.IsNullOrWhiteSpace(portName) && SerialPortCatalog.IsCh340Family(portName);
+
+        if (ex is FileNotFoundException ||
+            msg.Contains("Could not find file", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains("파일을 찾을 수 없", StringComparison.Ordinal))
+        {
+            return AuraComUiMessages.CheckCommCableBluetoothZombie;
+        }
+
+        if (isBt ||
+            msg.Contains("Bluetooth", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains("RFCOMM", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains("BthModem", StringComparison.OrdinalIgnoreCase))
+        {
+            return AuraComUiMessages.CheckCommCableBluetoothHint + "\n(" + msg + ")";
+        }
+
+        if (isCh340 ||
+            SensorSerialPort.IsDeviceNotFunctioning(ex) ||
+            msg.Contains("CH340", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains("기능을 하지", StringComparison.Ordinal) ||
+            msg.Contains("작동하지", StringComparison.Ordinal) ||
+            msg.Contains("not functioning", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains("SetCommState", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains("com-state", StringComparison.OrdinalIgnoreCase))
+        {
+            return AuraComUiMessages.CheckCommCableCh340Hint + "\n(" + msg + ")";
+        }
+
+        return AuraComUiMessages.CheckCommCable + "\n(" + msg + ")";
     }
 
     public const int HandContactTimeoutMs = 5000;
@@ -125,18 +198,21 @@ public static class AuraComSensorProtocol
         try
         {
             onStatus?.Invoke("포트 여는 중…");
-            using var port = new SerialPort(portName, BaudRate, Parity.None, 8, StopBits.One)
+            var isBt = SerialPortCatalog.IsBluetoothSerialPort(portName);
+            if (isBt)
             {
-                ReadTimeout = 500,
-                WriteTimeout = 2000,
-                NewLine = "\r\n",
-                Encoding = Encoding.ASCII,
-                Handshake = Handshake.None,
-                DtrEnable = true,
-                RtsEnable = true
-            };
-            port.Open();
-            Thread.Sleep(150);
+                if (handContactTimeoutMs < 8000) handContactTimeoutMs = 8000;
+                if (measureTimeoutMs < 25000) measureTimeoutMs = 25000;
+                onStatus?.Invoke("Bluetooth 연결 중…");
+            }
+
+            using var port = OpenSensorPort(
+                portName,
+                readTimeoutMs: isBt ? 2000 : 500,
+                writeTimeoutMs: isBt ? 5000 : 2000,
+                settleMs: isBt ? 800 : 150);
+            if (port.Backend == "Win32")
+                onStatus?.Invoke("CH340 Win32 포트 연결됨…");
             port.DiscardInBuffer();
             port.DiscardOutBuffer();
 
@@ -152,6 +228,9 @@ public static class AuraComSensorProtocol
             var lineBuf = new StringBuilder();
             bool measuring = false;
             var measureDeadline = contactDeadline;
+            int bytesRead = 0;
+            bool commandResent = false;
+            var retryAt = DateTime.UtcNow.AddMilliseconds(isBt ? 1500 : 800);
 
             while (DateTime.UtcNow < (measuring ? measureDeadline : contactDeadline)
                    && samples.Count < SampleCount
@@ -163,6 +242,7 @@ public static class AuraComSensorProtocol
                 {
                     int b = port.ReadByte();
                     if (b < 0) continue;
+                    bytesRead++;
                     char c = (char)b;
                     if (c == '\r') continue;
                     if (c == '\n')
@@ -210,7 +290,17 @@ public static class AuraComSensorProtocol
                         if (lineBuf.Length > 256) lineBuf.Clear();
                     }
                 }
-                catch (TimeoutException) { }
+                catch (TimeoutException)
+                {
+                    // USB: echo가 전혀 없으면 Rff 1회 재전송
+                    if (!commandResent && bytesRead == 0 && DateTime.UtcNow >= retryAt)
+                    {
+                        commandResent = true;
+                        onStatus?.Invoke("센서 응답 없음 — 측정 명령 재전송…");
+                        try { port.DiscardInBuffer(); } catch { /* ignore */ }
+                        port.Write(cmd, 0, cmd.Length);
+                    }
+                }
             }
 
             if (lineBuf.Length > 0 && banner == null && deviceMessage == null)
@@ -223,9 +313,26 @@ public static class AuraComSensorProtocol
                 }
             }
 
-            // 시작 접지 실패만 거부 (센서가 샘플을 아예 안 보냄)
+            // 샘플 없음: 완전 무응답(링크/배선) vs 센서 TIME-OUT(양손 미접촉) 구분
             if (samples.Count == 0)
             {
+                bool sensorSpoke =
+                    bytesRead > 0 ||
+                    !string.IsNullOrEmpty(echo) ||
+                    !string.IsNullOrEmpty(deviceMessage) ||
+                    !string.IsNullOrEmpty(banner);
+                if (!sensorSpoke)
+                {
+                    return new MeasureResult
+                    {
+                        Success = false,
+                        Error = AuraComUiMessages.CheckCommCableNoSensorReplyFor(portName),
+                        Echo = echo,
+                        Banner = banner,
+                        DeviceMessage = "LINK_SILENCE"
+                    };
+                }
+
                 return new MeasureResult
                 {
                     Success = false,
@@ -305,7 +412,7 @@ public static class AuraComSensorProtocol
         }
         catch (Exception ex)
         {
-            return new MeasureResult { Success = false, Error = ex.Message };
+            return new MeasureResult { Success = false, Error = FormatPortOpenError(ex, portName) };
         }
     }
 

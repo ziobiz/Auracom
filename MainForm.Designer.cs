@@ -49,15 +49,28 @@ public partial class MainForm
     private TabControl _mainTabs = null!;
     private Panel _tabMeasure = null!;
     private Panel _tabHistory = null!;
+    private Panel _tabRecordAnalysis = null!;
     private Panel _tabAnalysis = null!;
     private Panel _tabAiAnalysis = null!;
     private Panel _tabIntelligentAnalysis = null!;
     private FlowLayoutPanel _historyThumbnails = null!;
+    private Panel _historyFilterBar = null!;
+    private ComboBox _spectrumFilterCombo = null!;
+    private ComboBox _spectrumMonthCombo = null!;
+    private DateTimePicker _spectrumDateFrom = null!;
+    private DateTimePicker _spectrumDateTo = null!;
+    private Button _spectrumCalendarBtn = null!;
+    private Button _spectrumResetFilterBtn = null!;
+    private Panel _spectrumCompareBar = null!;
+    private Label _spectrumCompareLabel = null!;
+    private Button _spectrumCompareBtn = null!;
+    private Button _spectrumCompareClearBtn = null!;
     private Button _btnCustomerRegister = null!;
     /// <summary>첫 화면(홈): NEW 클릭 시 및 시작 시 표시.</summary>
     private Panel _measureWelcomePanel = null!;
     private PictureBox _measureWelcomeImage = null!;
     private Analysis.AnalysisDashboardView _analysisDashboard = null!;
+    private Analysis.RecordCompareAnalysisView _recordCompareView = null!;
     private Label _aiAnalysisStatusLabel = null!;
     private Label _intelligentAnalysisStatusLabel = null!;
     private Label _balanceValuesLabel = null!;
@@ -286,14 +299,173 @@ public partial class MainForm
         _measureWelcomePanel.Controls.Add(welcomeLabel);
         _measureWelcomePanel.Controls.Add(_measureWelcomeImage);
         _tabHistory = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(250, 252, 255) };
+        _historyFilterBar = new Panel
+        {
+            Dock = DockStyle.Top,
+            Height = 72,
+            Padding = new Padding(10, 6, 10, 4),
+            BackColor = Color.FromArgb(248, 250, 252)
+        };
+
+        var filterLbl = new Label
+        {
+            Text = "구분",
+            AutoSize = true,
+            Location = new Point(10, 10),
+            Font = new Font("Segoe UI", 9f),
+            ForeColor = Color.FromArgb(60, 80, 110)
+        };
+        _spectrumFilterCombo = new ComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            Location = new Point(44, 6),
+            Width = 110,
+            Font = new Font("Segoe UI", 9f)
+        };
+        _spectrumFilterCombo.Items.Add(AuraComUiMessages.SpectrumFilterAll);
+        _spectrumFilterCombo.Items.Add(AuraComUiMessages.SpectrumFilterNormal);
+        _spectrumFilterCombo.Items.Add(AuraComUiMessages.SpectrumFilterCertified);
+        _spectrumFilterCombo.SelectedIndex = 0;
+
+        var monthLbl = new Label
+        {
+            Text = "월",
+            AutoSize = true,
+            Location = new Point(168, 10),
+            Font = new Font("Segoe UI", 9f),
+            ForeColor = Color.FromArgb(60, 80, 110)
+        };
+        _spectrumMonthCombo = new ComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            Location = new Point(190, 6),
+            Width = 130,
+            Font = new Font("Segoe UI", 9f)
+        };
+        _spectrumMonthCombo.Items.Add("전체 월");
+        _spectrumMonthCombo.SelectedIndex = 0;
+
+        var periodLbl = new Label
+        {
+            Text = "기간",
+            AutoSize = true,
+            Location = new Point(330, 10),
+            Font = new Font("Segoe UI", 9f),
+            ForeColor = Color.FromArgb(60, 80, 110)
+        };
+        _spectrumDateFrom = new DateTimePicker
+        {
+            Format = DateTimePickerFormat.Short,
+            Location = new Point(364, 6),
+            Width = 100,
+            Font = new Font("Segoe UI", 9f),
+            ShowCheckBox = true,
+            Checked = false
+        };
+        var tilde = new Label
+        {
+            Text = "~",
+            AutoSize = true,
+            Location = new Point(468, 10),
+            Font = new Font("Segoe UI", 9f)
+        };
+        _spectrumDateTo = new DateTimePicker
+        {
+            Format = DateTimePickerFormat.Short,
+            Location = new Point(484, 6),
+            Width = 100,
+            Font = new Font("Segoe UI", 9f),
+            ShowCheckBox = true,
+            Checked = false
+        };
+        _spectrumCalendarBtn = new Button
+        {
+            Text = "달력",
+            Location = new Point(594, 5),
+            Size = new Size(56, 26),
+            FlatStyle = FlatStyle.Flat,
+            Font = new Font("Segoe UI", 8.5f)
+        };
+        _spectrumResetFilterBtn = new Button
+        {
+            Text = "초기화",
+            Location = new Point(656, 5),
+            Size = new Size(56, 26),
+            FlatStyle = FlatStyle.Flat,
+            Font = new Font("Segoe UI", 8.5f)
+        };
+
+        var hint = new Label
+        {
+            Text = "월별·최신순 정렬 · 클릭=비교선택(최대 3건) · 더블클릭=열기 · 1년 전·현재도 함께 선택 가능",
+            AutoSize = true,
+            Location = new Point(10, 42),
+            Font = new Font("Segoe UI", 8f),
+            ForeColor = Color.FromArgb(100, 120, 145)
+        };
+
+        _historyFilterBar.Controls.Add(filterLbl);
+        _historyFilterBar.Controls.Add(_spectrumFilterCombo);
+        _historyFilterBar.Controls.Add(monthLbl);
+        _historyFilterBar.Controls.Add(_spectrumMonthCombo);
+        _historyFilterBar.Controls.Add(periodLbl);
+        _historyFilterBar.Controls.Add(_spectrumDateFrom);
+        _historyFilterBar.Controls.Add(tilde);
+        _historyFilterBar.Controls.Add(_spectrumDateTo);
+        _historyFilterBar.Controls.Add(_spectrumCalendarBtn);
+        _historyFilterBar.Controls.Add(_spectrumResetFilterBtn);
+        _historyFilterBar.Controls.Add(hint);
+
+        _spectrumCompareBar = new Panel
+        {
+            Dock = DockStyle.Bottom,
+            Height = 44,
+            Padding = new Padding(10, 6, 10, 6),
+            BackColor = Color.FromArgb(236, 242, 250)
+        };
+        _spectrumCompareLabel = new Label
+        {
+            Text = "비교 선택: 없음 (최대 3건)",
+            AutoSize = false,
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleLeft,
+            Font = new Font("Segoe UI", 9f),
+            ForeColor = Color.FromArgb(40, 70, 110)
+        };
+        _spectrumCompareClearBtn = new Button
+        {
+            Text = "선택 해제",
+            Dock = DockStyle.Right,
+            Width = 80,
+            FlatStyle = FlatStyle.Flat,
+            Font = new Font("Segoe UI", 8.5f)
+        };
+        _spectrumCompareBtn = new Button
+        {
+            Text = "비교 분석",
+            Dock = DockStyle.Right,
+            Width = 90,
+            FlatStyle = FlatStyle.Flat,
+            Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+            BackColor = Color.FromArgb(70, 120, 180),
+            ForeColor = Color.White
+        };
+        _spectrumCompareBar.Controls.Add(_spectrumCompareLabel);
+        _spectrumCompareBar.Controls.Add(_spectrumCompareClearBtn);
+        _spectrumCompareBar.Controls.Add(_spectrumCompareBtn);
+
         _historyThumbnails = new FlowLayoutPanel
         {
             Dock = DockStyle.Fill,
             AutoScroll = true,
             Padding = new Padding(12),
-            BackColor = Color.FromArgb(248, 250, 252)
+            BackColor = Color.FromArgb(248, 250, 252),
+            WrapContents = true
         };
         _tabHistory.Controls.Add(_historyThumbnails);
+        _tabHistory.Controls.Add(_spectrumCompareBar);
+        _tabHistory.Controls.Add(_historyFilterBar);
+        _tabRecordAnalysis = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(250, 252, 255) };
         _tabAnalysis = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(250, 252, 255) };
         _tabAiAnalysis = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(250, 252, 255) };
         _tabIntelligentAnalysis = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(250, 252, 255) };
@@ -547,14 +719,17 @@ public partial class MainForm
         _tabMeasure.Controls.Add(_measureWelcomePanel);
         var pageMeasure = new TabPage("홀리스틱뷰") { Controls = { _tabMeasure } };
         var pageHistory = new TabPage("스펙트럼기록") { Controls = { _tabHistory } };
-        var pageAnalysis = new TabPage("분석대시보드") { Controls = { _tabAnalysis } };
+        var pageRecordAnalysis = new TabPage("기록분석") { Controls = { _tabRecordAnalysis } };
+        var pageAnalysis = new TabPage("간편분석") { Controls = { _tabAnalysis } };
         var pageAiAnalysis = new TabPage("AI분석") { Controls = { _tabAiAnalysis } };
         var pageIntelligent = new TabPage("인텔리전트분석") { Controls = { _tabIntelligentAnalysis } };
+        BuildRecordCompareAnalysis();
         BuildCpaAnalysisDashboard();
         BuildAiAnalysisDashboard();
         BuildIntelligentAnalysisDashboard();
         _mainTabs.TabPages.Add(pageMeasure);
         _mainTabs.TabPages.Add(pageHistory);
+        _mainTabs.TabPages.Add(pageRecordAnalysis);
         _mainTabs.TabPages.Add(pageAnalysis);
         _mainTabs.TabPages.Add(pageAiAnalysis);
         _mainTabs.TabPages.Add(pageIntelligent);

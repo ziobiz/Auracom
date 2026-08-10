@@ -60,6 +60,14 @@ public static class AuraComAuraRenderer
 
         var src = PickBankImage(code, aData);
         if (src == null)
+            src = LoadEmergencyAsset(code);
+        if (src == null)
+        {
+            // 최후: 어떤 색 뱅크든 첫 유효 이미지 (완전 검정 방지)
+            for (int c = 1; c <= 7 && src == null; c++)
+                src = LoadEmergencyAsset(c);
+        }
+        if (src == null)
         {
             var blank = new Bitmap(Width, Height, PixelFormat.Format24bppRgb);
             using var g = Graphics.FromImage(blank);
@@ -68,9 +76,107 @@ public static class AuraComAuraRenderer
         }
 
         var dst = CloneBitmap(src);
-        SoftFixFaceHotspot(dst); // 誘멸컙 ?뚮갚/?쒖븞 ?먮쭔 (?ㅻ씪 ?됱? 嫄대뱶由ъ? ?딆쓬)
+        SoftFixFaceHotspot(dst); // 얼굴 핫스팟만 (아우라 색은 건드리지 않음)
         ApplyADataIntensity(dst, aData);
         return dst;
+    }
+
+    /// <summary>
+    /// 인증측정용: 일반 오라와 동일하되, 하얀 실루엣을 슬레이트 블루 톤으로 바꾼다.
+    /// 얼굴 사진 합성은 하지 않는다.
+    /// </summary>
+    public static Bitmap RenderCertified(int colorCode, byte[] aData)
+    {
+        var bmp = Render(colorCode, aData);
+        TintCertifiedSilhouette(bmp);
+        return bmp;
+    }
+
+    /// <summary>
+    /// 저채도 상반신 실루엣만 슬레이트 톤으로 재채색. 오라(고채도) 픽셀은 유지.
+    /// </summary>
+    public static void TintCertifiedSilhouette(Bitmap bmp)
+    {
+        // 슬레이트 블루 — 일반 측정 회색/흰색 실루엣과 구분
+        const float tr = 118f, tg = 138f, tb = 168f;
+
+        var rect = new Rectangle(0, 0, bmp.Width, bmp.Height);
+        var data = bmp.LockBits(rect, ImageLockMode.ReadWrite, PixelFormat.Format24bppRgb);
+        try
+        {
+            int stride = Math.Abs(data.Stride);
+            int h = bmp.Height;
+            int w = bmp.Width;
+            var buf = new byte[stride * h];
+            System.Runtime.InteropServices.Marshal.Copy(data.Scan0, buf, 0, buf.Length);
+
+            for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                int i = y * stride + x * 3;
+                float b = buf[i], g = buf[i + 1], r = buf[i + 2];
+                float lum = 0.299f * r + 0.587f * g + 0.114f * b;
+                float maxc = Math.Max(r, Math.Max(g, b));
+                float minc = Math.Min(r, Math.Min(g, b));
+                float sat = maxc <= 1e-3f ? 0f : (maxc - minc) / maxc;
+
+                // 오라 색 유지
+                if (sat >= 0.18f && lum >= 28f)
+                    continue;
+                // 밝은/중간 회색 실루엣만 톤 변경
+                if (lum is < 50f or > 230f || sat >= 0.22f)
+                    continue;
+
+                // 밝기는 유지하고 색만 슬레이트로
+                float keep = 0.35f;
+                float tone = 0.65f;
+                float scale = lum / 160f;
+                float nr = tr * scale;
+                float ng = tg * scale;
+                float nb = tb * scale;
+                buf[i] = (byte)Math.Clamp(b * keep + nb * tone, 0, 255);
+                buf[i + 1] = (byte)Math.Clamp(g * keep + ng * tone, 0, 255);
+                buf[i + 2] = (byte)Math.Clamp(r * keep + nr * tone, 0, 255);
+            }
+
+            System.Runtime.InteropServices.Marshal.Copy(buf, 0, data.Scan0, buf.Length);
+        }
+        finally
+        {
+            bmp.UnlockBits(data);
+        }
+    }
+
+    /// <summary>hue 필터 없이 Assets 폴더에서 즉시 로드 (뱅크 비었을 때).</summary>
+    private static Bitmap? LoadEmergencyAsset(int colorCode)
+    {
+        var name = AuraComColorFromAData.ColorName(colorCode);
+        foreach (var path in EnumerateAssetBankFiles(name))
+        {
+            var bmp = TryLoad(path);
+            if (bmp == null) continue;
+            if (IsNearlyBlankBitmap(bmp))
+            {
+                bmp.Dispose();
+                continue;
+            }
+            return bmp;
+        }
+        return null;
+    }
+
+    private static bool IsNearlyBlankBitmap(Bitmap bmp)
+    {
+        long sum = 0;
+        int n = 0;
+        for (int y = 0; y < bmp.Height; y += 8)
+        for (int x = 0; x < bmp.Width; x += 8)
+        {
+            var c = bmp.GetPixel(x, y);
+            sum += (long)(0.299 * c.R + 0.587 * c.G + 0.114 * c.B);
+            n++;
+        }
+        return n == 0 || (sum / (double)n) <= 8.0;
     }
 
     /// <summary>
@@ -399,6 +505,11 @@ public static class AuraComAuraRenderer
 
                         var bmp = TryLoad(path);
                         if (bmp == null) continue;
+                        if (IsNearlyBlankBitmap(bmp))
+                        {
+                            bmp.Dispose();
+                            continue;
+                        }
 
                         byte[]? ad = null;
                         if (adataOfFile.TryGetValue(fn, out var dbAd))
@@ -406,9 +517,13 @@ public static class AuraComAuraRenderer
                         else
                             ad = TryLoadAData(path);
 
-                        // hue ???(?쇰꺼怨??ㅼ씠 ?ㅻⅨ) JPEG??諭낇겕?먯꽌 ?쒖쇅
+                        // hue 불일치(라벨과 색이 다른) JPEG는 뱅크에서 제외
                         double hue = ScoreHueMatch(bmp, code);
-                        if (hue < 0.20) continue;
+                        if (hue < 0.20)
+                        {
+                            bmp.Dispose();
+                            continue;
+                        }
 
                         list.Add(new BankSample
                         {
@@ -427,6 +542,36 @@ public static class AuraComAuraRenderer
                     best.IsPrimary = true;
                 }
 
+                // Assets는 Data에 항목이 있어도 항상 병합 (웹캠 블랙·오염 Data 대비)
+                {
+                    foreach (var path in EnumerateAssetBankFiles(name))
+                    {
+                        if (!seen.Add(path)) continue;
+                        var bmp = TryLoad(path);
+                        if (bmp == null) continue;
+                        if (IsNearlyBlankBitmap(bmp))
+                        {
+                            bmp.Dispose();
+                            continue;
+                        }
+                        var file = Path.GetFileName(path);
+                        double hue = ScoreHueMatch(bmp, code);
+                        // Assets는 hue 문턱을 낮춤 — Indigo 등 약한 링도 허용
+                        if (hue < 0.05) continue;
+                        list.Add(new BankSample
+                        {
+                            Image = bmp,
+                            Path = path,
+                            AData = TryLoadAData(path),
+                            IsPrimary = file.StartsWith("_primary", StringComparison.OrdinalIgnoreCase),
+                            HueScore = Math.Max(hue, 0.15)
+                        });
+                    }
+                    if (list.Count > 0 && !list.Any(s => s.IsPrimary))
+                        list.OrderByDescending(s => s.HueScore).First().IsPrimary = true;
+                }
+
+                // 여전히 비면 hue 무시하고 Assets 강제 로드
                 if (list.Count == 0)
                 {
                     foreach (var path in EnumerateAssetBankFiles(name))
@@ -434,20 +579,21 @@ public static class AuraComAuraRenderer
                         if (!seen.Add(path)) continue;
                         var bmp = TryLoad(path);
                         if (bmp == null) continue;
-                        var file = Path.GetFileName(path);
-                        double hue = ScoreHueMatch(bmp, code);
-                        if (hue < 0.20) continue;
+                        if (IsNearlyBlankBitmap(bmp))
+                        {
+                            bmp.Dispose();
+                            continue;
+                        }
                         list.Add(new BankSample
                         {
                             Image = bmp,
                             Path = path,
                             AData = TryLoadAData(path),
-                            IsPrimary = file.StartsWith("_primary", StringComparison.OrdinalIgnoreCase),
-                            HueScore = hue
+                            IsPrimary = true,
+                            HueScore = 1.0
                         });
+                        break;
                     }
-                    if (list.Count > 0 && !list.Any(s => s.IsPrimary))
-                        list.OrderByDescending(s => s.HueScore).First().IsPrimary = true;
                 }
 
                 BankByColor[code] = list;

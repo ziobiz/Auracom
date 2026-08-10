@@ -69,6 +69,24 @@ public partial class MainForm : Form
     private AuraComSensorProtocol.MeasureResult? _pendingMeasure;
     /// <summary>오라컴과 동일: VfW 캡처 프레임 (뱅크 렌더 아님).</summary>
     private Bitmap? _pendingCaptureBitmap;
+    /// <summary>인증모드: 얼굴·오라 분리 보관 (관상 등 추후용).</summary>
+    private Bitmap? _pendingFaceBitmap;
+    private Bitmap? _pendingAuraOnlyBitmap;
+    /// <summary>다음/현재 측정의 일반·인증 구분. 기본=일반.</summary>
+    private AuraComMeasureKind _activeMeasureKind = AuraComMeasureKind.Normal;
+    private AuraComMeasureKind _pendingMeasureKind = AuraComMeasureKind.Normal;
+    /// <summary>스펙트럼기록 필터 캐시.</summary>
+    private Dictionary<string, AuraComMeasureKind>? _measureKindCache;
+    /// <summary>인증모드: 실루엣 맞춤 후 미리 촬영한 얼굴.</summary>
+    private Bitmap? _certifiedPreFace;
+    /// <summary>스펙트럼 비교 선택 (최대 3건, 기록분석용).</summary>
+    private readonly List<string> _spectrumCompareSelection = new();
+    private const int SpectrumCompareMax = 3;
+    private const int TabIndexHolistic = 0;
+    private const int TabIndexSpectrum = 1;
+    private const int TabIndexRecordAnalysis = 2;
+    private const int TabIndexSimpleAnalysis = 3;
+    private bool _suppressSpectrumRefresh;
     /// <summary>미저장 측정 미리보기 이미지 경로 (임시).</summary>
     private string? _pendingMeasureImagePath;
     private DateTime? _pendingMeasureAt;
@@ -120,6 +138,27 @@ public partial class MainForm : Form
         _recentSpectrumList.ItemHeight = 20;
         _recentSpectrumList.DrawItem += RecentSpectrumListDrawItem;
         _mainTabs.SelectedIndexChanged += MainTabsOnSelectedIndexChanged;
+        void RefreshSpectrumUi()
+        {
+            if (_suppressSpectrumRefresh) return;
+            if (_mainTabs.SelectedIndex == 1)
+                RefreshHistoryThumbnails();
+        }
+        _spectrumFilterCombo.SelectedIndexChanged += (_, _) => RefreshSpectrumUi();
+        _spectrumMonthCombo.SelectedIndexChanged += (_, _) => RefreshSpectrumUi();
+        _spectrumDateFrom.ValueChanged += (_, _) => { if (_spectrumDateFrom.Checked) RefreshSpectrumUi(); };
+        _spectrumDateTo.ValueChanged += (_, _) => { if (_spectrumDateTo.Checked) RefreshSpectrumUi(); };
+        _spectrumDateFrom.MouseUp += (_, _) => RefreshSpectrumUi();
+        _spectrumDateTo.MouseUp += (_, _) => RefreshSpectrumUi();
+        _spectrumCalendarBtn.Click += SpectrumCalendarBtnOnClick;
+        _spectrumResetFilterBtn.Click += (_, _) => ResetSpectrumFilters();
+        _spectrumCompareClearBtn.Click += (_, _) =>
+        {
+            _spectrumCompareSelection.Clear();
+            UpdateSpectrumCompareBar();
+            RefreshHistoryThumbnails();
+        };
+        _spectrumCompareBtn.Click += SpectrumCompareBtnOnClick;
         _btnCustomerRegister.Click += BtnCustomerRegisterOnClick;
         _btnSearchCustomer.Click += BtnSearchCustomerOnClick;
         _customerNameText.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; BtnSearchCustomerOnClick(s, e); } };
@@ -273,6 +312,7 @@ public partial class MainForm : Form
         _customerGroup.ForeColor = c.GroupBoxForeColor;
         _tabMeasure.BackColor = c.ContentBackColor;
         _tabHistory.BackColor = c.ContentBackColor;
+        _tabRecordAnalysis.BackColor = c.ContentBackColor;
         _tabAnalysis.BackColor = c.ContentBackColor;
         _tabAiAnalysis.BackColor = c.ContentBackColor;
         _tabIntelligentAnalysis.BackColor = c.ContentBackColor;
@@ -1505,6 +1545,70 @@ public partial class MainForm : Form
         return $"{date ?? ""}_{time ?? ""}_{fileName}";
     }
 
+    private DateTime? TryGetSessionDate(string fileName)
+    {
+        if (!_sessionDisplayMap.TryGetValue(fileName, out var v))
+            return null;
+        var (date, time, _, _) = v;
+        if (string.IsNullOrWhiteSpace(date)) return null;
+        var raw = $"{date} {time}".Trim();
+        if (DateTime.TryParse(raw, out var dt)) return dt;
+        if (DateTime.TryParse(date, out dt)) return dt;
+        return null;
+    }
+
+    private string FormatSessionMonthKey(DateTime dt) => $"{dt:yyyy-MM}";
+
+    private string FormatSessionMonthLabel(DateTime dt) => $"{dt.Year}년 {dt.Month}월";
+
+    private void RebuildSpectrumMonthCombo(List<string> files)
+    {
+        if (_spectrumMonthCombo == null) return;
+        var prevKey = (_spectrumMonthCombo.SelectedItem as MonthFilterItem)?.Key ?? "";
+
+        var months = files
+            .Select(TryGetSessionDate)
+            .Where(d => d.HasValue)
+            .Select(d => d!.Value)
+            .GroupBy(d => FormatSessionMonthKey(d))
+            .OrderByDescending(g => g.Key)
+            .Select(g => new MonthFilterItem
+            {
+                Key = g.Key,
+                Label = FormatSessionMonthLabel(g.First()) + $" ({g.Count()})"
+            })
+            .ToList();
+
+        _suppressSpectrumRefresh = true;
+        _spectrumMonthCombo.BeginUpdate();
+        try
+        {
+            _spectrumMonthCombo.Items.Clear();
+            _spectrumMonthCombo.Items.Add(new MonthFilterItem { Key = "", Label = "전체 월" });
+            foreach (var m in months)
+                _spectrumMonthCombo.Items.Add(m);
+
+            int sel = 0;
+            if (!string.IsNullOrEmpty(prevKey))
+            {
+                for (int i = 0; i < _spectrumMonthCombo.Items.Count; i++)
+                {
+                    if (_spectrumMonthCombo.Items[i] is MonthFilterItem mi && mi.Key == prevKey)
+                    {
+                        sel = i;
+                        break;
+                    }
+                }
+            }
+            _spectrumMonthCombo.SelectedIndex = sel;
+        }
+        finally
+        {
+            _spectrumMonthCombo.EndUpdate();
+            _suppressSpectrumRefresh = false;
+        }
+    }
+
     /// <summary>세션이 DB에서 로드되지 않았으면(파일 스캔만) 고객 매핑을 DB로 채우지 않음.</summary>
     private void EnsureAllCustomersInSessionMap()
     {
@@ -1804,6 +1908,7 @@ public partial class MainForm : Form
     /// </summary>
     private string GetSessionDisplayText(string fileName)
     {
+        string baseText;
         if (_sessionDisplayMap.TryGetValue(fileName, out var v))
         {
             var (date, time, _, _) = v;
@@ -1812,13 +1917,46 @@ public partial class MainForm : Form
                 // AuraCom format: yyyy/MM/dd HH:mm:ss
                 var d = (date ?? "").Replace("-", "/");
                 if (d.Length == 10 && d[4] == '/' && d[7] == '/')
-                    return $"{d} {time}".Trim();
-                if (DateTime.TryParse(date, out var dt))
-                    return $"{dt:yyyy/MM/dd} {time}".Trim();
-                return $"{d} {time}".Trim();
+                    baseText = $"{d} {time}".Trim();
+                else if (DateTime.TryParse(date, out var dt))
+                    baseText = $"{dt:yyyy/MM/dd} {time}".Trim();
+                else
+                    baseText = $"{d} {time}".Trim();
             }
+            else
+                baseText = fileName;
         }
-        return fileName;
+        else
+            baseText = fileName;
+
+        if (GetSessionMeasureKind(fileName) == AuraComMeasureKind.Certified)
+            return baseText + " · 인증";
+        return baseText;
+    }
+
+    private void EnsureMeasureKindCache()
+    {
+        if (_measureKindCache != null) return;
+        _measureKindCache = string.IsNullOrEmpty(_dataDirectory)
+            ? new Dictionary<string, AuraComMeasureKind>(StringComparer.OrdinalIgnoreCase)
+            : AuraComMeasureKindStore.LoadAll(_dataDirectory);
+    }
+
+    private AuraComMeasureKind GetSessionMeasureKind(string fileName)
+    {
+        EnsureMeasureKindCache();
+        var key = Path.GetFileName(fileName);
+        if (_measureKindCache!.TryGetValue(key, out var k))
+            return k;
+        // sidecar 존재만으로도 인증으로 간주
+        if (!string.IsNullOrEmpty(_dataDirectory))
+        {
+            var p = Path.Combine(_dataDirectory, key);
+            if (File.Exists(AuraComMeasureKindStore.FaceSidePath(p)) ||
+                File.Exists(AuraComMeasureKindStore.AuraSidePath(p)))
+                return AuraComMeasureKind.Certified;
+        }
+        return AuraComMeasureKind.Normal;
     }
 
     /// <summary>
@@ -2058,7 +2196,8 @@ public partial class MainForm : Form
             });
 
         Add(AuraComUiMessages.NavDelete, "NavCustomerDelete");
-        Add(AuraComUiMessages.NavMeasureMode, "NavMeasureMode");
+        Add(AuraComUiMessages.NavMeasureModeNormal, "NavMeasureModeNormal");
+        Add(AuraComUiMessages.NavMeasureModeCertified, "NavMeasureModeCertified");
         Add(AuraComUiMessages.NavAdjustInformation, "NavEditCustomer");
         Add(AuraComUiMessages.NavCpaAnalysis, "NavCpaAnalysis");
         Add(AuraComUiMessages.NavShowAuraRecords, "NavSpectrumRecord");
@@ -2081,7 +2220,11 @@ public partial class MainForm : Form
                 NavigatorMenuDeleteCustomer(tag.CustNu, tag.Prefix);
                 break;
             case "NavMeasureMode":
-                NavigatorMenuMeasureMode(tag.CustNu, tag.Prefix);
+            case "NavMeasureModeNormal":
+                NavigatorMenuMeasureMode(tag.CustNu, tag.Prefix, AuraComMeasureKind.Normal);
+                break;
+            case "NavMeasureModeCertified":
+                NavigatorMenuMeasureMode(tag.CustNu, tag.Prefix, AuraComMeasureKind.Certified);
                 break;
             case "NavEditCustomer":
                 NavigatorMenuEditCustomer(tag.CustNu, tag.Prefix);
@@ -2324,12 +2467,19 @@ public partial class MainForm : Form
             {
                 TryDeleteFile(cached);
                 TryDeleteFile(cached + ".adata");
+                TryDeleteFile(AuraComMeasureKindStore.FaceSidePath(cached));
+                TryDeleteFile(AuraComMeasureKindStore.AuraSidePath(cached));
             }
         }
         if (!string.IsNullOrEmpty(_dataDirectory))
         {
-            TryDeleteFile(Path.Combine(_dataDirectory, shortName));
-            TryDeleteFile(Path.Combine(_dataDirectory, shortName + ".adata"));
+            var basePath = Path.Combine(_dataDirectory, shortName);
+            TryDeleteFile(basePath);
+            TryDeleteFile(basePath + ".adata");
+            TryDeleteFile(AuraComMeasureKindStore.FaceSidePath(basePath));
+            TryDeleteFile(AuraComMeasureKindStore.AuraSidePath(basePath));
+            AuraComMeasureKindStore.Remove(_dataDirectory, shortName);
+            _measureKindCache = null;
             // 하위 폴더에도 있을 수 있음
             try
             {
@@ -2337,6 +2487,8 @@ public partial class MainForm : Form
                 {
                     TryDeleteFile(full);
                     TryDeleteFile(full + ".adata");
+                    TryDeleteFile(AuraComMeasureKindStore.FaceSidePath(full));
+                    TryDeleteFile(AuraComMeasureKindStore.AuraSidePath(full));
                 }
             }
             catch { }
@@ -2476,7 +2628,7 @@ public partial class MainForm : Form
         catch { }
     }
 
-    private void NavigatorMenuMeasureMode(int? custNu, string? prefix)
+    private void NavigatorMenuMeasureMode(int? custNu, string? prefix, AuraComMeasureKind kind = AuraComMeasureKind.Normal)
     {
         BindNavigatorCustomer(custNu, prefix);
         // Bind 직후 prefix/이름이 비면 측정해도 자동 저장이 안 됨
@@ -2485,6 +2637,7 @@ public partial class MainForm : Form
         if (string.IsNullOrWhiteSpace(_customerNameText.Text) && !string.IsNullOrWhiteSpace(_boundCustomerPrefix))
             ApplyCustomerToUI(new CustomerInfo { Name = GetPrefixDisplayName(_boundCustomerPrefix) });
 
+        _activeMeasureKind = kind;
         _mainTabs.SelectedIndex = 0;
         BtnAuraOnClick(null, EventArgs.Empty);
     }
@@ -2567,7 +2720,7 @@ public partial class MainForm : Form
         }
     }
 
-    /// <summary>네비게이터 → CPA분석: 고객 바인딩 후 분석대시보드 표시.</summary>
+    /// <summary>네비게이터 → CPA분석: 고객 바인딩 후 간편분석 표시.</summary>
     private void NavigatorMenuCpaAnalysis(int? custNu, string? prefix)
     {
         BindNavigatorCustomer(custNu, prefix);
@@ -2585,11 +2738,11 @@ public partial class MainForm : Form
         ApplyCustomerToUI(info);
         RefreshCpaDashboard(info);
 
-        // 분석대시보드 탭 (홀리스틱=0, 스펙트럼=1, 분석=2)
-        if (_mainTabs.TabPages.Count > 2)
-            _mainTabs.SelectedIndex = 2;
+        // 간편분석 탭 (홀리스틱=0, 스펙트럼=1, 기록분석=2, 간편분석=3)
+        if (_mainTabs.TabPages.Count > TabIndexSimpleAnalysis)
+            _mainTabs.SelectedIndex = TabIndexSimpleAnalysis;
         else
-            _mainTabs.SelectedIndex = Math.Min(2, _mainTabs.TabPages.Count - 1);
+            _mainTabs.SelectedIndex = Math.Min(TabIndexSimpleAnalysis, _mainTabs.TabPages.Count - 1);
 
         if (string.IsNullOrWhiteSpace(info.BirthDate))
         {
@@ -3056,9 +3209,9 @@ public partial class MainForm : Form
 
     private void MainTabsOnSelectedIndexChanged(object? sender, EventArgs e)
     {
-        if (_mainTabs.SelectedIndex == 1) // Spectrum history
+        if (_mainTabs.SelectedIndex == TabIndexSpectrum)
             RefreshHistoryThumbnails();
-        else if (_mainTabs.SelectedIndex == 2) // 분석대시보드 — CPA 갱신
+        else if (_mainTabs.SelectedIndex == TabIndexSimpleAnalysis)
             RefreshCpaDashboardFromCurrentCustomer();
     }
 
@@ -3132,6 +3285,175 @@ public partial class MainForm : Form
         return result;
     }
 
+    private void ResetSpectrumFilters()
+    {
+        _spectrumFilterCombo.SelectedIndex = 0;
+        if (_spectrumMonthCombo.Items.Count > 0)
+            _spectrumMonthCombo.SelectedIndex = 0;
+        _spectrumDateFrom.Checked = false;
+        _spectrumDateTo.Checked = false;
+        RefreshHistoryThumbnails();
+    }
+
+    private void SpectrumCalendarBtnOnClick(object? sender, EventArgs e)
+    {
+        using var f = new Form
+        {
+            Text = AppUiLanguage.T("날짜로 찾기", "Find by date"),
+            FormBorderStyle = FormBorderStyle.FixedDialog,
+            StartPosition = FormStartPosition.CenterParent,
+            ClientSize = new Size(280, 320),
+            MaximizeBox = false,
+            MinimizeBox = false
+        };
+        var cal = new MonthCalendar
+        {
+            Location = new Point(16, 12),
+            MaxSelectionCount = 1
+        };
+        var ok = new Button
+        {
+            Text = "확인",
+            DialogResult = DialogResult.OK,
+            Location = new Point(50, 270),
+            Size = new Size(80, 28)
+        };
+        var cancel = new Button
+        {
+            Text = "취소",
+            DialogResult = DialogResult.Cancel,
+            Location = new Point(150, 270),
+            Size = new Size(80, 28)
+        };
+        f.Controls.Add(cal);
+        f.Controls.Add(ok);
+        f.Controls.Add(cancel);
+        f.AcceptButton = ok;
+        f.CancelButton = cancel;
+        if (f.ShowDialog(this) != DialogResult.OK) return;
+
+        var d = cal.SelectionStart.Date;
+        _spectrumDateFrom.Value = d;
+        _spectrumDateTo.Value = d;
+        _spectrumDateFrom.Checked = true;
+        _spectrumDateTo.Checked = true;
+        // 월 콤보도 맞춤
+        var key = FormatSessionMonthKey(d);
+        for (int i = 0; i < _spectrumMonthCombo.Items.Count; i++)
+        {
+            if (_spectrumMonthCombo.Items[i] is MonthFilterItem m && m.Key == key)
+            {
+                _spectrumMonthCombo.SelectedIndex = i;
+                break;
+            }
+        }
+        RefreshHistoryThumbnails();
+    }
+
+    private void SpectrumCompareBtnOnClick(object? sender, EventArgs e)
+    {
+        OpenRecordCompareAnalysis(showErrors: true);
+    }
+
+    /// <summary>스펙트럼 선택 2~3건 → 기록분석 탭 바인딩.</summary>
+    private void OpenRecordCompareAnalysis(bool showErrors)
+    {
+        if (_spectrumCompareSelection.Count < 2)
+        {
+            if (showErrors)
+            {
+                MessageBox.Show(this,
+                    AppUiLanguage.T(
+                        "비교 분석은 최소 2건, 최대 3건을 선택하세요.\n스펙트럼기록에서 썸네일을 클릭하면 ①②③ 순으로 선택됩니다.",
+                        "Select 2–3 spectra to compare.\nClick thumbnails to assign slots ①②③."),
+                    AppUiLanguage.T("기록분석", "Record analysis"),
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            return;
+        }
+
+        if (_recordCompareView == null) return;
+
+        var slots = new List<Analysis.RecordCompareSlot>();
+        for (int i = 0; i < _spectrumCompareSelection.Count; i++)
+        {
+            var fn = Path.GetFileName(_spectrumCompareSelection[i]) ?? _spectrumCompareSelection[i];
+            var dt = TryGetSessionDateTime(fn);
+            var img = TryLoadSessionAuraImage(fn);
+            slots.Add(new Analysis.RecordCompareSlot
+            {
+                SelectionNumber = i + 1,
+                FileName = fn,
+                MeasuredAt = dt,
+                DisplayMeta = FormatAnalysisSessionMeta(fn, dt),
+                Snapshot = BuildDashboardSnapshotFromSession(fn),
+                AuraImage = img
+            });
+        }
+
+        _recordCompareView.BindSlots(slots);
+        if (_mainTabs.TabPages.Count > TabIndexRecordAnalysis)
+            _mainTabs.SelectedIndex = TabIndexRecordAnalysis;
+    }
+
+    private void UpdateSpectrumCompareBar()
+    {
+        if (_spectrumCompareLabel == null) return;
+        if (_spectrumCompareSelection.Count == 0)
+        {
+            _spectrumCompareLabel.Text = AppUiLanguage.T(
+                "비교 선택: 없음 (클릭=①②③ 선택, 최대 3건 · 더블클릭=열기 · 비교분석→기록분석)",
+                "Compare: none (click=①②③ · max 3 · double-click=open)");
+            return;
+        }
+
+        var parts = _spectrumCompareSelection
+            .Select((fn, i) =>
+            {
+                var mark = (i + 1) switch { 1 => "①", 2 => "②", 3 => "③", _ => $"{i + 1}." };
+                return mark + " " + GetSessionDisplayText(fn);
+            })
+            .ToArray();
+        _spectrumCompareLabel.Text =
+            AppUiLanguage.T("비교 선택", "Compare") +
+            $" ({_spectrumCompareSelection.Count}/{SpectrumCompareMax}): " +
+            string.Join("  |  ", parts);
+    }
+
+    private void ToggleSpectrumCompareSelection(string fileName)
+    {
+        var key = Path.GetFileName(fileName);
+        var idx = _spectrumCompareSelection.FindIndex(s =>
+            string.Equals(Path.GetFileName(s), key, StringComparison.OrdinalIgnoreCase));
+        if (idx >= 0)
+        {
+            _spectrumCompareSelection.RemoveAt(idx);
+        }
+        else
+        {
+            if (_spectrumCompareSelection.Count >= SpectrumCompareMax)
+            {
+                MessageBox.Show(this,
+                    AppUiLanguage.T(
+                        "비교는 최대 3건까지 선택할 수 있습니다.\n기존 선택을 해제한 뒤 다시 골라 주세요.",
+                        "You can select up to 3 spectra for compare."),
+                    AppUiLanguage.T("비교 분석", "Compare"),
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            _spectrumCompareSelection.Add(key);
+        }
+        UpdateSpectrumCompareBar();
+        RefreshHistoryThumbnails();
+    }
+
+    private sealed class MonthFilterItem
+    {
+        public string Key { get; init; } = "";
+        public string Label { get; init; } = "";
+        public override string ToString() => Label;
+    }
+
     /// <summary>
     /// 스펙트럼기록: 선택 고객의 측정 기록만 썸네일로 표시 (다른 고객 혼합 없음).
     /// </summary>
@@ -3197,61 +3519,190 @@ public partial class MainForm : Form
             .OrderByDescending(f => GetSessionSortKey(f))
             .ToList();
 
-        var panels = new List<(PictureBox Pic, string FileName)>();
-        foreach (var fileName in files)
+        // 스펙트럼 필터: 종합 / 일반 / 인증
+        EnsureMeasureKindCache();
+        int filterIdx = _spectrumFilterCombo?.SelectedIndex ?? 0;
+        if (filterIdx == 1)
+            files = files.Where(f => GetSessionMeasureKind(f) == AuraComMeasureKind.Normal).ToList();
+        else if (filterIdx == 2)
+            files = files.Where(f => GetSessionMeasureKind(f) == AuraComMeasureKind.Certified).ToList();
+
+        // 월 콤보 갱신 (전체 + 데이터가 있는 월)
+        RebuildSpectrumMonthCombo(files);
+
+        // 월 필터
+        if (_spectrumMonthCombo.SelectedItem is MonthFilterItem mi && !string.IsNullOrEmpty(mi.Key))
         {
-            var colorHint = GetSessionColorNameCached(fileName);
-            var display = GetSessionDisplayText(fileName);
-            var pnl = new Panel
+            files = files.Where(f =>
             {
-                Size = new Size(140, 168),
-                Margin = new Padding(6),
-                BorderStyle = BorderStyle.FixedSingle,
-                BackColor = Color.White
-            };
-            var pic = new PictureBox
+                var d = TryGetSessionDate(f);
+                return d.HasValue && FormatSessionMonthKey(d.Value) == mi.Key;
+            }).ToList();
+        }
+
+        // 기간 필터 (달력/DateTimePicker)
+        if (_spectrumDateFrom.Checked || _spectrumDateTo.Checked)
+        {
+            DateTime? from = _spectrumDateFrom.Checked ? _spectrumDateFrom.Value.Date : null;
+            DateTime? to = _spectrumDateTo.Checked ? _spectrumDateTo.Value.Date : null;
+            files = files.Where(f =>
             {
-                Size = new Size(128, 128),
-                Location = new Point(5, 5),
-                SizeMode = PictureBoxSizeMode.Zoom,
-                BackColor = Color.FromArgb(8, 16, 32),
-                Cursor = Cursors.WaitCursor
-            };
-            var lbl = new Label
+                var d = TryGetSessionDate(f)?.Date;
+                if (!d.HasValue) return false;
+                if (from.HasValue && d.Value < from.Value) return false;
+                if (to.HasValue && d.Value > to.Value) return false;
+                return true;
+            }).ToList();
+        }
+
+        var groups = files
+            .Select(f => new { File = f, Date = TryGetSessionDate(f) })
+            .GroupBy(x => x.Date.HasValue ? FormatSessionMonthKey(x.Date.Value) : "unknown")
+            .OrderByDescending(g => g.Key)
+            .ToList();
+
+        var panels = new List<(PictureBox Pic, string FileName)>();
+        int thumbWidth = Math.Max(400, _historyThumbnails.ClientSize.Width - 40);
+
+        foreach (var grp in groups)
+        {
+            var sampleDate = grp.Select(x => x.Date).FirstOrDefault(d => d.HasValue);
+            var monthTitle = sampleDate.HasValue
+                ? FormatSessionMonthLabel(sampleDate.Value) + $"  ({grp.Count()}건)"
+                : AppUiLanguage.T("날짜 미상", "Unknown date") + $"  ({grp.Count()}건)";
+
+            var header = new Label
             {
-                Text = string.IsNullOrWhiteSpace(display)
-                    ? (string.IsNullOrEmpty(colorHint) ? fileName : colorHint)
-                    : display,
+                Text = monthTitle,
                 AutoSize = false,
-                Size = new Size(128, 30),
-                Location = new Point(5, 134),
-                Font = new Font("Segoe UI", 7.5f),
-                ForeColor = Color.FromArgb(80, 100, 130)
+                Width = thumbWidth,
+                Height = 28,
+                Margin = new Padding(4, 12, 4, 4),
+                Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+                ForeColor = Color.FromArgb(40, 70, 110),
+                TextAlign = ContentAlignment.MiddleLeft,
+                BackColor = Color.FromArgb(230, 236, 245)
             };
-            pnl.Controls.Add(pic);
-            pnl.Controls.Add(lbl);
-            pnl.Tag = fileName;
-            pnl.Cursor = Cursors.Hand;
-            void OnThumb(string fn)
+            _historyThumbnails.Controls.Add(header);
+            _historyThumbnails.SetFlowBreak(header, true);
+
+            foreach (var item in grp.OrderByDescending(x => GetSessionSortKey(x.File)))
             {
-                AddToRecentSpectrum(fn);
-                OpenSessionByFileName(fn, showErrors: true);
+                var fileName = item.File;
+                var colorHint = GetSessionColorNameCached(fileName);
+                var display = GetSessionDisplayText(fileName);
+                var kind = GetSessionMeasureKind(fileName);
+                bool selected = false;
+                int selectOrd = -1;
+                for (int si = 0; si < _spectrumCompareSelection.Count; si++)
+                {
+                    if (string.Equals(Path.GetFileName(_spectrumCompareSelection[si]), Path.GetFileName(fileName),
+                            StringComparison.OrdinalIgnoreCase))
+                    {
+                        selected = true;
+                        selectOrd = si + 1;
+                        break;
+                    }
+                }
+
+                var pnl = new Panel
+                {
+                    Size = new Size(140, 168),
+                    Margin = new Padding(6),
+                    BorderStyle = BorderStyle.FixedSingle,
+                    BackColor = selected
+                        ? Color.FromArgb(210, 230, 255)
+                        : kind == AuraComMeasureKind.Certified
+                            ? Color.FromArgb(245, 248, 255)
+                            : Color.White,
+                    Tag = fileName
+                };
+                if (selected)
+                    pnl.Padding = new Padding(2);
+
+                var pic = new PictureBox
+                {
+                    Size = new Size(128, 128),
+                    Location = new Point(5, 5),
+                    SizeMode = PictureBoxSizeMode.Zoom,
+                    BackColor = Color.FromArgb(8, 16, 32),
+                    Cursor = Cursors.Hand
+                };
+                var lbl = new Label
+                {
+                    Text = string.IsNullOrWhiteSpace(display)
+                        ? (string.IsNullOrEmpty(colorHint) ? fileName : colorHint)
+                        : display,
+                    AutoSize = false,
+                    Size = new Size(128, 30),
+                    Location = new Point(5, 134),
+                    Font = new Font("Segoe UI", 7.5f),
+                    ForeColor = Color.FromArgb(80, 100, 130)
+                };
+                pnl.Controls.Add(pic);
+                pnl.Controls.Add(lbl);
+                pnl.Cursor = Cursors.Hand;
+
+                void OnOpen(string fn)
+                {
+                    AddToRecentSpectrum(fn);
+                    OpenSessionByFileName(fn, showErrors: true);
+                }
+                void OnSelect(string fn) => ToggleSpectrumCompareSelection(fn);
+
+                if (selected && selectOrd >= 1)
+                {
+                    var badge = new Label
+                    {
+                        Text = selectOrd switch { 1 => "①", 2 => "②", 3 => "③", _ => selectOrd.ToString() },
+                        AutoSize = false,
+                        Size = new Size(28, 28),
+                        Location = new Point(8, 8),
+                        TextAlign = ContentAlignment.MiddleCenter,
+                        Font = new Font("Segoe UI", 12f, FontStyle.Bold),
+                        ForeColor = Color.White,
+                        BackColor = Color.FromArgb(50, 110, 190),
+                        Cursor = Cursors.Hand
+                    };
+                    badge.Click += (_, _) => OnSelect(fileName);
+                    badge.DoubleClick += (_, _) => OnOpen(fileName);
+                    pnl.Controls.Add(badge);
+                    badge.BringToFront();
+                }
+
+                pnl.Click += (_, _) => OnSelect(fileName);
+                pic.Click += (_, _) => OnSelect(fileName);
+                lbl.Click += (_, _) => OnSelect(fileName);
+                pnl.DoubleClick += (_, _) => OnOpen(fileName);
+                pic.DoubleClick += (_, _) => OnOpen(fileName);
+                lbl.DoubleClick += (_, _) => OnOpen(fileName);
+
+                _historyThumbnails.Controls.Add(pnl);
+                panels.Add((pic, fileName));
             }
-            pnl.DoubleClick += (_, _) => OnThumb(fileName);
-            pic.DoubleClick += (_, _) => OnThumb(fileName);
-            lbl.DoubleClick += (_, _) => OnThumb(fileName);
-            _historyThumbnails.Controls.Add(pnl);
-            panels.Add((pic, fileName));
+
+            // 월 그룹 줄바꿈
+            if (_historyThumbnails.Controls.Count > 0)
+            {
+                var last = _historyThumbnails.Controls[_historyThumbnails.Controls.Count - 1];
+                _historyThumbnails.SetFlowBreak(last, true);
+            }
         }
 
         _historyThumbnails.Controls.Add(new Label
         {
-            Text = $"총 {files.Count}건",
+            Text = filterIdx switch
+            {
+                1 => $"일반측정 {files.Count}건",
+                2 => $"인증측정 {files.Count}건",
+                _ => $"종합측정 {files.Count}건"
+            } + AppUiLanguage.T(" · 월별 최신순", " · newest by month"),
             AutoSize = true,
             Padding = new Padding(8),
             ForeColor = Color.Gray
         });
 
+        UpdateSpectrumCompareBar();
         _historyThumbnails.ResumeLayout(true);
 
         var dataDir = _dataDirectory;
@@ -4170,9 +4621,12 @@ public partial class MainForm : Form
             var fileName = Path.GetFileName(auraImagePath) ?? "";
 
             // 오라컴과 동일: Data JPEG를 그대로 표시. ADATA로 다시 그리지 않음.
+            // 단, 웹캠 블랙으로 저장된 세션만 ADATA로 InitPic 복구.
             var auraComPath = AuraComAuraRenderer.ResolveAuraComOriginalPath(fileName);
             if (!string.IsNullOrEmpty(auraComPath))
                 auraImagePath = auraComPath;
+            else
+                TryRerenderSessionImageFromAData(auraImagePath, fileName);
 
             _currentAuraImagePath = auraImagePath;
             UpdateSessionHeaderLabel(fileName);
@@ -4257,9 +4711,45 @@ public partial class MainForm : Form
     }
 
     /// <summary>오라컴과 동일하게 Data JPEG를 그대로 쓰므로 ADATA 재렌더는 하지 않음.</summary>
+    /// <summary>
+    /// 저장된 JPEG가 거의 검정(웹캠 블랙 프레임 등)이고 .adata가 있으면
+    /// 오라컴 InitPic과 같이 COLOR+ADATA로 아우라 뱅크에서 다시 그려 덮어씀.
+    /// </summary>
     private void TryRerenderSessionImageFromAData(string auraImagePath, string fileName)
     {
-        // no-op — 뱅크/재렌더 금지
+        try
+        {
+            if (string.IsNullOrWhiteSpace(auraImagePath) || !File.Exists(auraImagePath))
+                return;
+            // 오라컴 원본 라이브러리 세션은 건드리지 않음
+            if (AuraComAuraRenderer.IsAuraComOriginalSession(fileName))
+                return;
+
+            var aData = TryLoadSessionADataBytes(fileName);
+            if (aData is not { Length: >= 50 })
+            {
+                var side = auraImagePath + ".adata";
+                if (File.Exists(side))
+                    aData = AuraComColorFromAData.ParseADataHex(File.ReadAllText(side).Trim());
+            }
+            if (aData is not { Length: >= 50 }) return;
+
+            using (var probe = LoadDisplayBitmap(auraImagePath, maxEdge: 320))
+            {
+                if (!AuraComMeasureImage.IsNearlyBlank(probe))
+                    return;
+            }
+
+            int color = AuraComColorFromAData.EstimateColor(aData);
+            using var bmp = AuraComMeasureImage.RenderAuraFromSensor(color, aData);
+            if (AuraComMeasureImage.IsNearlyBlank(bmp)) return;
+            if (!AuraComMeasureImage.SaveCapturedFrame(auraImagePath, bmp, out _))
+                return;
+        }
+        catch
+        {
+            // 표시용 복구 — 실패해도 세션 로드는 계속
+        }
     }
 
     private void ApplySessionColorStatsToUi(string fileName, string colorName)
@@ -4903,7 +5393,19 @@ public partial class MainForm : Form
         _tabIntelligentAnalysis.Controls.Add(title);
     }
 
-    /// <summary>분석대시보드: 최근/과거 오라 비교 + CPA 종합 (홀리스틱뷰 패턴).</summary>
+    /// <summary>기록분석: 스펙트럼 선택 비교 보고서.</summary>
+    private void BuildRecordCompareAnalysis()
+    {
+        _tabRecordAnalysis.Controls.Clear();
+        _tabRecordAnalysis.Padding = new Padding(0);
+        _tabRecordAnalysis.AutoScroll = false;
+        _tabRecordAnalysis.BackColor = HolisticDashboard.DashDraw.Bg;
+
+        _recordCompareView = new Analysis.RecordCompareAnalysisView { Dock = DockStyle.Fill };
+        _tabRecordAnalysis.Controls.Add(_recordCompareView);
+    }
+
+    /// <summary>간편분석: 최근/과거 오라 비교 + CPA 종합 (홀리스틱뷰 패턴).</summary>
     private void BuildCpaAnalysisDashboard()
     {
         _tabAnalysis.Controls.Clear();
@@ -5552,6 +6054,10 @@ public partial class MainForm : Form
 
     private void BtnAuraOnClick(object? sender, EventArgs e)
     {
+        // 툴바 [측정]은 일반측정. 네비 인증모드는 _activeMeasureKind 유지.
+        if (sender != null)
+            _activeMeasureKind = AuraComMeasureKind.Normal;
+
         _mainTabs.SelectedIndex = 0;
         if (!EnsureSerialConfigured()) return;
 
@@ -5565,11 +6071,67 @@ public partial class MainForm : Form
         if (!ResolvePendingBeforeNewMeasure())
             return;
 
+        // 인증측정: 얼굴 사진(촬영/첨부) 필수 → 없으면 경고 후 일반측정으로 전환해 진행
+        if (_activeMeasureKind == AuraComMeasureKind.Certified)
+            PrepareCertifiedFaceOrFallbackToNormal();
+
         TryOpenSerialPort();
     }
 
+    /// <summary>
+    /// 인증측정 앞단: 얼굴 사진 확보.
+    /// 사진이 없으면 경고 후 <see cref="AuraComMeasureKind.Normal"/>로 바꾸고 측정은 계속한다.
+    /// (나중에 사진 업로드하는 방식은 사용하지 않음)
+    /// </summary>
+    private void PrepareCertifiedFaceOrFallbackToNormal()
+    {
+        try { _certifiedPreFace?.Dispose(); } catch { }
+        _certifiedPreFace = null;
+
+        short camIdx = AuraComVideoCapture.ResolvePreferredDriverIndex(AuraComVideoCapture.LoadDriverIndex());
+        bool hasCamera = camIdx >= 0;
+
+        if (!hasCamera)
+        {
+            MessageBox.Show(
+                this,
+                AuraComUiMessages.CertifiedNeedsPhotoNoCamera,
+                AuraComUiMessages.MeasureTitle,
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+        }
+
+        using var dlg = new CertifiedFaceGuideForm { Owner = this };
+        var result = dlg.ShowDialog(this);
+        if (result == DialogResult.OK && dlg.CapturedFace != null)
+        {
+            _certifiedPreFace = (Bitmap)dlg.CapturedFace.Clone();
+            return;
+        }
+
+        MessageBox.Show(
+            this,
+            AuraComUiMessages.CertifiedFallbackToNormal,
+            AuraComUiMessages.MeasureTitle,
+            MessageBoxButtons.OK,
+            MessageBoxIcon.Warning);
+        _activeMeasureKind = AuraComMeasureKind.Normal;
+        try { _certifiedPreFace?.Dispose(); } catch { }
+        _certifiedPreFace = null;
+    }
+
+    /// <summary>하위 호환 — 네비 등에서 이름만 참조될 수 있음.</summary>
+    private bool CaptureCertifiedFaceWithSilhouetteGuide()
+    {
+        PrepareCertifiedFaceOrFallbackToNormal();
+        return true;
+    }
     private void BtnSelfOnClick(object? sender, EventArgs e)
     {
+        // 툴바 [타이머]도 일반측정
+        if (sender != null)
+            _activeMeasureKind = AuraComMeasureKind.Normal;
+
         _mainTabs.SelectedIndex = 0;
         if (!EnsureSerialConfigured()) return;
 
@@ -5684,14 +6246,26 @@ public partial class MainForm : Form
                 result.Error?.Contains("cancel", StringComparison.OrdinalIgnoreCase) == true)
                 return false;
 
-            // 5초 이내 미접촉 → AuraCom_English 원문 오류 후 종료 (다시 Aura로 촬영)
+            // 손 미접촉(센서가 TIME-OUT/NO_CONTACT를 보낸 경우만)
             if (result.IsHandContactFailure)
             {
-                // N2 — AuraCom_English 손 미접촉 오류 (확인만)
                 MessageBox.Show(
                     this,
                     AuraComUiMessages.BothHandsRequired,
                     AuraComUiMessages.AppDialogTitle,
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+                return false;
+            }
+
+            // LINK_SILENCE 등 — 실제 Error 문구 그대로 (USB/BT 구분됨)
+            if (string.Equals(result.DeviceMessage, "LINK_SILENCE", StringComparison.OrdinalIgnoreCase) ||
+                result.Error?.Contains("센서 응답이 없습니다", StringComparison.Ordinal) == true)
+            {
+                MessageBox.Show(
+                    this,
+                    result.Error ?? AuraComUiMessages.CheckCommCableNoSensorReplyFor(_portName),
+                    AuraComUiMessages.MeasureTitle,
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
                 return false;
@@ -5720,11 +6294,11 @@ public partial class MainForm : Form
                 MessageBoxIcon.Warning);
             return false;
         }
-        catch (Exception)
+        catch (Exception ex)
         {
             MessageBox.Show(
                 this,
-                AuraComUiMessages.CheckCommCable,
+                AuraComSensorProtocol.FormatPortOpenError(ex, _portName),
                 AuraComUiMessages.MeasureTitle,
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Warning);
@@ -5803,8 +6377,15 @@ public partial class MainForm : Form
     {
         _pendingMeasure = null;
         _pendingMeasureAt = null;
+        _pendingMeasureKind = AuraComMeasureKind.Normal;
         try { _pendingCaptureBitmap?.Dispose(); } catch { }
         _pendingCaptureBitmap = null;
+        try { _pendingFaceBitmap?.Dispose(); } catch { }
+        _pendingFaceBitmap = null;
+        try { _pendingAuraOnlyBitmap?.Dispose(); } catch { }
+        _pendingAuraOnlyBitmap = null;
+        try { _certifiedPreFace?.Dispose(); } catch { }
+        _certifiedPreFace = null;
         if (!string.IsNullOrEmpty(_pendingMeasureImagePath))
         {
             try
@@ -5813,6 +6394,8 @@ public partial class MainForm : Form
                     File.Delete(_pendingMeasureImagePath);
                 var adata = _pendingMeasureImagePath + ".adata";
                 if (File.Exists(adata)) File.Delete(adata);
+                TryDeleteFile(AuraComMeasureKindStore.FaceSidePath(_pendingMeasureImagePath));
+                TryDeleteFile(AuraComMeasureKindStore.AuraSidePath(_pendingMeasureImagePath));
             }
             catch { }
         }
@@ -5830,34 +6413,61 @@ public partial class MainForm : Form
 
     /// <summary>
     /// 손바닥 센서 측정 결과를 홀리스틱에 표시.
-    /// 얼굴 카메라 캡처는 선택(실패해도 측정은 진행). 카메라 연동은 추후.
+    /// 일반: InitPic 아우라 뱅크. 인증: 오라(실루엣 톤) + 얼굴 사진 분리 저장(합성 없음).
     /// </summary>
     private void ShowPendingMeasureOnHolisticView(AuraComSensorProtocol.MeasureResult result)
     {
         ClearPendingMeasure();
         _pendingMeasure = result;
         _pendingMeasureAt = DateTime.Now;
+        _pendingMeasureKind = _activeMeasureKind;
 
         var colorName = AuraComSensorProtocol.ColorName(result.EstimatedColor);
-        bool hasCameraFrame = false;
+        string imgNote;
+        bool certifiedOk = false;
 
-        // 얼굴 카메라: 있으면 쓰고, 실패해도 오류로 측정을 막지 않음 (추후 개발)
-        if (AuraComMeasureImage.TryCapture(out var frame, out _) && frame != null)
+        if (_pendingMeasureKind == AuraComMeasureKind.Certified)
         {
-            _pendingCaptureBitmap = frame;
-            hasCameraFrame = true;
+            if (AuraComMeasureImage.TryBuildCertifiedComposite(
+                    result.EstimatedColor, result.AData,
+                    out var composite, out var facePlate, out var auraOnly, out var capErr,
+                    preCapturedFace: _certifiedPreFace)
+                && composite != null)
+            {
+                _pendingCaptureBitmap = composite;
+                _pendingFaceBitmap = facePlate;
+                _pendingAuraOnlyBitmap = auraOnly;
+                certifiedOk = true;
+                imgNote = "이미지: 인증측정 — 오라(실루엣 톤) + 얼굴 사진 분리(합성 없음)";
+            }
+            else
+            {
+                _pendingCaptureBitmap = AuraComMeasureImage.RenderAuraFromSensor(
+                    result.EstimatedColor, result.AData);
+                imgNote =
+                    "이미지: 인증측정 얼굴 사진 없음 → 일반측정으로 저장\r\n" +
+                    $"({capErr ?? "얼굴 사진 없음"})";
+                _pendingMeasureKind = AuraComMeasureKind.Normal;
+            }
+
+            try { _certifiedPreFace?.Dispose(); } catch { }
+            _certifiedPreFace = null;
         }
         else
         {
-            // 오라컴 InitPic=1: 실측 아우라 JPEG 뱅크에서 COLOR+ADATA 선택
             _pendingCaptureBitmap = AuraComMeasureImage.RenderAuraFromSensor(
                 result.EstimatedColor, result.AData);
+            imgNote = "이미지: 일반측정 — 오라컴 아우라 뱅크 (InitPic)";
         }
 
         var tempPath = Path.Combine(GetPendingMeasureFolder(), $"pending_{DateTime.UtcNow.Ticks}.jpg");
         if (_pendingCaptureBitmap != null)
             AuraComMeasureImage.SaveCapturedFrame(tempPath, _pendingCaptureBitmap, out _);
         try { File.WriteAllText(tempPath + ".adata", result.ADataHex); } catch { }
+        if (certifiedOk && _pendingFaceBitmap != null)
+            AuraComMeasureImage.SaveCapturedFrame(AuraComMeasureKindStore.FaceSidePath(tempPath), _pendingFaceBitmap, out _);
+        if (certifiedOk && _pendingAuraOnlyBitmap != null)
+            AuraComMeasureImage.SaveCapturedFrame(AuraComMeasureKindStore.AuraSidePath(tempPath), _pendingAuraOnlyBitmap, out _);
         _pendingMeasureImagePath = tempPath;
 
         int energy = Math.Clamp((int)Math.Round(result.Mean), 0, 100);
@@ -5878,29 +6488,27 @@ public partial class MainForm : Form
         }
         catch { }
 
-        _sessionHeaderLabel.Text = $"미저장 측정 · {colorName} · {_pendingMeasureAt:HH:mm:ss}";
+        var kindLabel = AuraComMeasureKindStore.DisplayName(_pendingMeasureKind);
+        _sessionHeaderLabel.Text = $"미저장 · {kindLabel} · {colorName} · {_pendingMeasureAt:HH:mm:ss}";
 
         _colorSummaryLabel.Text =
             $"Color\n- Warm: {warm:0}%\n- Cool: {cool:0}%\n- Neutral: {neutral:0}%\n- Session: {colorName} (sensor, unsaved)";
         _energyLevelBar.Value = Math.Clamp(energy, _energyLevelBar.Minimum, _energyLevelBar.Maximum);
         _energyLabel.Text = $"Energy ({energy} / 100)";
-        // 미저장 측정: ADATA가 메모리에 있음 → 임시 키로 채널 차트 반영
         _pendingADataForCharts = result.AData;
         UpdateMeasureCharts(energy, warm, cool, neutral, "__pending__");
         _pendingADataForCharts = null;
         var ch = FormatChannelSummary(result.AData);
-        var imgNote = hasCameraFrame
-            ? "이미지: 얼굴 카메라 캡처"
-            : "이미지: 오라컴 아우라 뱅크 (InitPic, 센서 COLOR+ADATA)";
         _interpretationLabel.Text =
             "측정 완료 — 아직 저장되지 않았습니다.\r\n" +
+            $"- 모드: {kindLabel}\r\n" +
             $"- 포트: {_portName}\r\n" +
             $"- COLOR: {result.EstimatedColor} ({colorName})\r\n" +
             $"- ADATA mean: {result.Mean:F1}\r\n" +
             $"- 채널: {ch}\r\n" +
             $"- {imgNote}\r\n\r\n" +
             "[저장]을 눌러 고객정보와 함께 저장하세요.";
-        _hintLabel.Text = hasCameraFrame ? "미저장 측정 — 카메라" : "미저장 측정 — 아우라";
+        _hintLabel.Text = certifiedOk ? "미저장 — 인증측정(얼굴+오라)" : "미저장 — 일반측정";
 
         BeginInvoke(new Action(() =>
         {
@@ -6185,10 +6793,10 @@ public partial class MainForm : Form
             // 예전 삭제 목록에 같은 번호가 있으면 가려지므로 저장 전 해제
             ForgetDeletedSession(fileName);
 
-            // 카메라 프레임 또는 오라컴 InitPic 뱅크 JPEG 저장
+            // 표시용 합성 JPEG + (인증 시) 얼굴/오라 분리 저장
             Bitmap? disposable = null;
             var frame = _pendingCaptureBitmap;
-            if (frame == null)
+            if (frame == null || AuraComMeasureImage.IsNearlyBlank(frame))
             {
                 frame = disposable = AuraComMeasureImage.RenderAuraFromSensor(
                     result.EstimatedColor, result.AData);
@@ -6200,6 +6808,24 @@ public partial class MainForm : Form
                 return false;
             }
             disposable?.Dispose();
+
+            if (_pendingMeasureKind == AuraComMeasureKind.Certified)
+            {
+                if (_pendingFaceBitmap != null)
+                    AuraComMeasureImage.SaveCapturedFrame(
+                        AuraComMeasureKindStore.FaceSidePath(savePath), _pendingFaceBitmap, out _);
+                if (_pendingAuraOnlyBitmap != null)
+                    AuraComMeasureImage.SaveCapturedFrame(
+                        AuraComMeasureKindStore.AuraSidePath(savePath), _pendingAuraOnlyBitmap, out _);
+                else
+                    AuraComMeasureImage.SaveAuraSession(
+                        AuraComMeasureKindStore.AuraSidePath(savePath),
+                        result.EstimatedColor, result.AData, out _);
+            }
+
+            AuraComMeasureKindStore.Save(_dataDirectory, fileName, _pendingMeasureKind);
+            _measureKindCache = null;
+
             _sessionPathCache[fileName] = savePath;
             try { File.WriteAllText(savePath + ".adata", result.ADataHex); } catch { }
 

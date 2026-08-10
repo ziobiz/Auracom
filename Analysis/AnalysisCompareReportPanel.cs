@@ -14,6 +14,9 @@ public sealed class AnalysisCompareReportPanel : Panel
     private HolisticDashboardModels.DashboardSnapshot? _recent;
     private HolisticDashboardModels.DashboardSnapshot? _past;
     private string _narrative = "";
+    private string _recentLegend = "Recent";
+    private string _pastLegend = "Past 7d+";
+    private string _subtitle = "최근(실선) · 과거 7일+(점선) — 홀리스틱 Session State 기준";
 
     public AnalysisCompareReportPanel()
     {
@@ -29,17 +32,31 @@ public sealed class AnalysisCompareReportPanel : Panel
         _recent = null;
         _past = null;
         _narrative = "고객을 선택하면 그래프 보고서가 표시됩니다.";
+        _recentLegend = "Recent";
+        _pastLegend = "Past 7d+";
+        _subtitle = "최근(실선) · 과거 7일+(점선) — 홀리스틱 Session State 기준";
         Invalidate();
     }
 
     public void Bind(
         HolisticDashboardModels.DashboardSnapshot? recent,
         HolisticDashboardModels.DashboardSnapshot? past,
-        string narrative)
+        string narrative,
+        string? recentLegend = null,
+        string? pastLegend = null,
+        string? subtitle = null)
     {
         _recent = recent;
         _past = past;
         _narrative = narrative ?? "";
+        if (!string.IsNullOrWhiteSpace(recentLegend))
+            _recentLegend = recentLegend;
+        if (!string.IsNullOrWhiteSpace(pastLegend))
+            _pastLegend = pastLegend;
+        if (!string.IsNullOrWhiteSpace(subtitle))
+            _subtitle = subtitle;
+        else if (!string.IsNullOrWhiteSpace(recentLegend) || !string.IsNullOrWhiteSpace(pastLegend))
+            _subtitle = $"{_recentLegend}(실선) · {_pastLegend}(점선) — 홀리스틱 Session State 기준";
         Invalidate();
     }
 
@@ -58,7 +75,7 @@ public sealed class AnalysisCompareReportPanel : Panel
         g.DrawString("SESSION COMPARE REPORT", titleFont, titleBrush, bounds.X + 14, bounds.Y + 10);
         using var subFont = new Font("Segoe UI", 7.5f);
         using var subBrush = new SolidBrush(DashDraw.TextMuted);
-        g.DrawString("최근(실선) · 과거 7일+(점선) — 홀리스틱 Session State 기준", subFont, subBrush,
+        g.DrawString(_subtitle, subFont, subBrush,
             bounds.X + 14, bounds.Y + 28);
 
         float top = bounds.Y + 48;
@@ -134,8 +151,10 @@ public sealed class AnalysisCompareReportPanel : Panel
 
         // 범례
         float ly0 = box.Bottom - 22;
-        DrawLegendSwatch(g, box.X + 12, ly0, Color.FromArgb(220, 40, 150, 130), "Recent", false);
-        DrawLegendSwatch(g, box.X + 90, ly0, Color.FromArgb(180, 90, 130, 190), "Past 7d+", true);
+        DrawLegendSwatch(g, box.X + 12, ly0, Color.FromArgb(220, 40, 150, 130), _recentLegend, false);
+        using var measureFont = new Font("Segoe UI", 7f);
+        float secondX = box.X + 12 + 22 + g.MeasureString(_recentLegend, measureFont).Width + 16;
+        DrawLegendSwatch(g, secondX, ly0, Color.FromArgb(180, 90, 130, 190), _pastLegend, true);
         if (_recent == null)
         {
             using var emptyFont = new Font("Segoe UI", 8.5f);

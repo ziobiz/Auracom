@@ -40,8 +40,8 @@ public class SetupForm : Form
     private Button _btnSure = null!;
     private Button _btnCancel = null!;
 
-    /// <summary>선택된 COM 포트 이름 (예: "COM3").</summary>
-    public string PortName => _comboPort.SelectedItem?.ToString() ?? "";
+    /// <summary>선택된 COM 포트 이름 (표시 문자열에서 COMn만 추출).</summary>
+    public string PortName => SerialPortCatalog.ExtractComName(_comboPort.SelectedItem?.ToString());
 
     /// <summary>화면 탭에서 선택한 첫 화면 슬롯(1~4). 확인 시에만 설정됨.</summary>
     public int SelectedFirstScreenSlot { get; private set; } = 1;
@@ -63,9 +63,11 @@ public class SetupForm : Form
 
         if (!string.IsNullOrWhiteSpace(currentPort))
         {
+            var want = SerialPortCatalog.ExtractComName(currentPort);
             for (int i = 0; i < _comboPort.Items.Count; i++)
             {
-                if (string.Equals(_comboPort.Items[i]?.ToString(), currentPort, StringComparison.OrdinalIgnoreCase))
+                var item = SerialPortCatalog.ExtractComName(_comboPort.Items[i]?.ToString());
+                if (string.Equals(item, want, StringComparison.OrdinalIgnoreCase))
                 {
                     _comboPort.SelectedIndex = i;
                     break;
@@ -85,28 +87,110 @@ public class SetupForm : Form
         LoadVideoDrivers();
     }
 
-    /// <summary>오라컴 CaptureDrvIndex — VfW 드라이버 목록.</summary>
+    /// <summary>설정 화면에서 선택 가능한 최대 COM 번호.</summary>
+    public const int MaxSelectableComPort = 10;
+
+    /// <summary>COM1~COM10 고정 목록 + Bluetooth/장치 설명(있으면 표시).</summary>
+    private void FillPortCombo()
+    {
+        _comboPort.Items.Clear();
+        var live = SerialPortCatalog.ListPorts()
+            .GroupBy(e => e.PortName, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+
+        for (int i = 1; i <= MaxSelectableComPort; i++)
+        {
+            var com = $"COM{i}";
+            if (live.TryGetValue(com, out var entry) &&
+                !string.Equals(entry.DisplayName, com, StringComparison.OrdinalIgnoreCase))
+                _comboPort.Items.Add(entry.DisplayName);
+            else
+                _comboPort.Items.Add(com);
+        }
+
+        // 기본: 열 수 있는 Bluetooth 송신 포트 우선
+        var preferred = -1;
+        for (int i = 0; i < _comboPort.Items.Count; i++)
+        {
+            var name = SerialPortCatalog.ExtractComName(_comboPort.Items[i]?.ToString());
+            if (!live.TryGetValue(name, out var e)) continue;
+            if (e.CanOpen &&
+                e.Kind == SerialPortCatalog.PortKind.BluetoothSpp &&
+                e.Direction == SerialPortCatalog.BtDirection.Outgoing)
+            {
+                preferred = i;
+                break;
+            }
+        }
+        if (preferred < 0)
+        {
+            for (int i = 0; i < _comboPort.Items.Count; i++)
+            {
+                var name = SerialPortCatalog.ExtractComName(_comboPort.Items[i]?.ToString());
+                if (live.TryGetValue(name, out var e) && e.CanOpen) { preferred = i; break; }
+            }
+        }
+        _comboPort.SelectedIndex = preferred >= 0 ? preferred : 0;
+    }
+
+    /// <summary>노트북/USB 카메라 목록 (WinRT 이름 우선).</summary>
     private void LoadVideoDrivers()
     {
-        _comboVideo.Items.Clear();
+        var items = new List<VideoDriverItem>
+        {
+            new(-1, "카메라 미사용")
+        };
+
         var drivers = AuraComVideoCapture.ListDrivers();
         if (drivers.Count == 0)
         {
-            _comboVideo.Items.Add("카메라 없음");
-            _comboVideo.SelectedIndex = 0;
-            return;
+            items.Add(new VideoDriverItem(-2, "(검색된 카메라 없음 — [새로고침] 클릭)"));
+        }
+        else
+        {
+            foreach (var d in drivers)
+                items.Add(new VideoDriverItem(d.Index, $"[{d.Index}] {d.Name}"));
         }
 
-        foreach (var d in drivers)
-            _comboVideo.Items.Add($"[{d.Index}] {d.Name}");
+        // DisplayMember+Items.Add 조합은 선택이 깨질 수 있어 DataSource로 바인딩
+        _comboVideo.DataSource = null;
+        _comboVideo.DisplayMember = nameof(VideoDriverItem.Text);
+        _comboVideo.ValueMember = nameof(VideoDriverItem.Index);
+        _comboVideo.DataSource = items;
+        _comboVideo.Enabled = true;
+        _comboVideo.DropDownStyle = ComboBoxStyle.DropDownList;
 
         short saved = AuraComVideoCapture.LoadDriverIndex();
         int sel = 0;
-        for (int i = 0; i < drivers.Count; i++)
+        if (saved < 0)
         {
-            if (drivers[i].Index == saved) { sel = i; break; }
+            sel = 0; // 미사용
         }
-        _comboVideo.SelectedIndex = sel;
+        else
+        {
+            short prefer = AuraComVideoCapture.ResolvePreferredDriverIndex(saved);
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (items[i].Index == prefer)
+                {
+                    sel = i;
+                    break;
+                }
+            }
+        }
+        _comboVideo.SelectedIndex = Math.Clamp(sel, 0, Math.Max(0, items.Count - 1));
+    }
+
+    private sealed class VideoDriverItem
+    {
+        public int Index { get; }
+        public string Text { get; }
+        public VideoDriverItem(int index, string text)
+        {
+            Index = index;
+            Text = text;
+        }
+        public override string ToString() => Text;
     }
 
     private void InitializeComponent()
@@ -257,18 +341,60 @@ public class SetupForm : Form
 
         layout.Controls.Add(new Label { Text = "포트 설정", Anchor = AnchorStyles.Left }, 0, 1);
         _comboPort = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
-        _comboPort.Items.Add("COM1"); _comboPort.Items.Add("COM2"); _comboPort.Items.Add("COM3"); _comboPort.Items.Add("COM4"); _comboPort.Items.Add("COM5");
-        _comboPort.SelectedIndex = 0;
+        FillPortCombo();
         layout.Controls.Add(_comboPort, 1, 1);
+        // row 3 already used for video hint — add BT note into video hint area change below
 
-        layout.Controls.Add(new Label { Text = "캡처 장치 번호", Anchor = AnchorStyles.Left }, 0, 2);
-        _comboVideo = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
-        _comboVideo.Items.Add("카메라 미사용");
-        _comboVideo.SelectedIndex = 0;
-        layout.Controls.Add(_comboVideo, 1, 2);
+        layout.Controls.Add(new Label { Text = "카메라(캡처) 장치", Anchor = AnchorStyles.Left }, 0, 2);
+        var videoRow = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 3,
+            RowCount = 1,
+            Margin = new Padding(0)
+        };
+        videoRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        videoRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 78));
+        videoRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 78));
+        _comboVideo = new ComboBox
+        {
+            Dock = DockStyle.Fill,
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            DropDownWidth = 480,
+            IntegralHeight = false,
+            MaxDropDownItems = 12
+        };
+        var btnRefreshVideo = new Button
+        {
+            Text = "새로고침",
+            Dock = DockStyle.Fill,
+            FlatStyle = FlatStyle.Flat,
+            Margin = new Padding(6, 0, 0, 0)
+        };
+        btnRefreshVideo.Click += (_, _) =>
+        {
+            LoadVideoDrivers();
+            MessageBox.Show(this,
+                AppUiLanguage.T(
+                    "카메라 목록을 다시 읽었습니다.\n원하는 장치를 선택한 뒤 [적용] 또는 [확인]을 누르세요.",
+                    "Camera list refreshed. Select a device, then Apply/OK."),
+                "캡처 장치", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        };
+        var btnPreviewVideo = new Button
+        {
+            Text = "미리보기",
+            Dock = DockStyle.Fill,
+            FlatStyle = FlatStyle.Flat,
+            Margin = new Padding(6, 0, 0, 0)
+        };
+        btnPreviewVideo.Click += (_, _) => PreviewSelectedCamera();
+        videoRow.Controls.Add(_comboVideo, 0, 0);
+        videoRow.Controls.Add(btnRefreshVideo, 1, 0);
+        videoRow.Controls.Add(btnPreviewVideo, 2, 0);
+        layout.Controls.Add(videoRow, 1, 2);
         layout.Controls.Add(new Label
         {
-            Text = "오라컴 CaptureDrvIndex와 같습니다. 장치가 1개면 [0]만 선택하면 됩니다.",
+            Text = "노트북 전면/USB 카메라(예: Integrated Camera)를 선택한 뒤 [적용]하세요. [미리보기]로 촬영 확인.",
             Dock = DockStyle.Fill,
             ForeColor = Color.FromArgb(90, 100, 120),
             Font = new Font("Segoe UI", 8.25f)
@@ -620,13 +746,17 @@ public class SetupForm : Form
             else
                 SerialSettings.Save(PortName, TimerSeconds);
 
-            // 2b) 비디오 드라이버 (오라컴 CaptureDrvIndex)
-            if (_comboVideo.SelectedIndex >= 0)
+            // 2b) 비디오 드라이버 (카메라 선택)
+            if (_comboVideo.SelectedItem is VideoDriverItem selectedVideo)
             {
-                var drivers = AuraComVideoCapture.ListDrivers();
-                if (drivers.Count > 0 && _comboVideo.SelectedIndex < drivers.Count)
-                    AuraComVideoCapture.SaveDriverIndex(drivers[_comboVideo.SelectedIndex].Index);
+                // -2 = 검색 없음 안내 항목 → 미사용으로 저장
+                var idx = selectedVideo.Index < 0 ? (short)-1 : (short)selectedVideo.Index;
+                AuraComVideoCapture.SaveDriverIndex(idx);
             }
+            else if (_comboVideo.SelectedValue is int iv)
+                AuraComVideoCapture.SaveDriverIndex(iv < 0 ? (short)-1 : (short)iv);
+            else if (_comboVideo.SelectedValue is short sv)
+                AuraComVideoCapture.SaveDriverIndex(sv < 0 ? (short)-1 : sv);
 
             // 3) 테마
             ApplyThemeIfSelected();
@@ -784,6 +914,66 @@ public class SetupForm : Form
         catch
         {
             // 미리보기 실패 시 조용히 무시
+        }
+    }
+
+    private void PreviewSelectedCamera()
+    {
+        int index = -1;
+        if (_comboVideo.SelectedItem is VideoDriverItem item)
+            index = item.Index;
+        else if (_comboVideo.SelectedValue is int iv)
+            index = iv;
+        else if (_comboVideo.SelectedValue is short sv)
+            index = sv;
+
+        if (index < 0)
+        {
+            MessageBox.Show(this,
+                "카메라를 선택한 뒤 [미리보기]를 누르세요.\n(카메라 미사용이면 미리볼 수 없습니다.)",
+                "캡처 미리보기", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        Cursor = Cursors.WaitCursor;
+        try
+        {
+            using var frame = AuraComVideoCapture.GrabFrame((short)index, settleMs: 500);
+            if (frame == null)
+            {
+                MessageBox.Show(this,
+                    "카메라에서 영상을 가져오지 못했습니다.\n\n" +
+                    "• Windows 설정 → 개인 정보 보호 → 카메라 허용 확인\n" +
+                    "• 다른 앱이 카메라를 쓰고 있지 않은지 확인\n" +
+                    "• IR(적외선) 카메라가 아닌 Integrated Camera를 선택",
+                    "캡처 미리보기", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            using var dlg = new Form
+            {
+                Text = "카메라 미리보기 — " + (_comboVideo.SelectedItem?.ToString() ?? ""),
+                Size = new Size(420, 360),
+                StartPosition = FormStartPosition.CenterParent,
+                FormBorderStyle = FormBorderStyle.FixedDialog,
+                MaximizeBox = false,
+                MinimizeBox = false,
+                ShowInTaskbar = false
+            };
+            var pb = new PictureBox
+            {
+                Dock = DockStyle.Fill,
+                SizeMode = PictureBoxSizeMode.Zoom,
+                Image = (Image)frame.Clone(),
+                BackColor = Color.Black
+            };
+            dlg.FormClosed += (_, _) => { pb.Image?.Dispose(); };
+            dlg.Controls.Add(pb);
+            dlg.ShowDialog(this);
+        }
+        finally
+        {
+            Cursor = Cursors.Default;
         }
     }
 
