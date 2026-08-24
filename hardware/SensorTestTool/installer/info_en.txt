@@ -1,0 +1,18 @@
+﻿AURIC / AuraCom Sensor Compatibility Test Tool
+==============================================
+
+This tool verifies hardware using the same sensor protocol
+as AuraCom and AURIC.
+
+- Select COM port, then click "Run Full Test"
+- Place both hands on the LEFT/RIGHT plates during measure
+- PASS means compatible with AuraCom and AURIC
+
+Language: Korean / English / Chinese (select in the app)
+
+Acceptance steps
+1) PASS in this tool
+2) Measure with AuraCom (legacy) on the same board
+3) Measure with AURIC (new) on the same board
+
+Matching ADATA hex, mean, and COLOR means hardware is compatible.

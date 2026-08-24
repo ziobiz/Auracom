@@ -1,0 +1,22 @@
+# 신규 하드웨어 변경 요약 (개발사 참고)
+
+## 기존 (현행)
+- 전원: 9V 외부 어댑터
+- PC 연결: RS-232 (POWER / Tx / Rx) + 별도 USB-Serial 어댑터
+- 예: Prolific PL2303GT + RS-232 케이블
+
+## 신규 (개발 목표)
+- 전원: 5V, USB 버스 전원
+- PC 연결: USB Type-A 또는 Type-C 케이블 1개
+- 통신: USB 가상 COM 포트 (CDC 또는 USB-UART)
+- 프로토콜: 기존과 동일 (9600 8N1, DTR/RTS ON, Rff, 10줄 hex, ADATA 50B)
+
+## PC 소프트웨어 (AURIC)
+- USB로 연결된 COM 포트를 선택해 측정
+- 측정 명령·데이터 파싱 로직은 기존과 동일
+- DTR/RTS ON 필수 (USB-UART 칩에서 지원 필요)
+
+## 개발사 확인 요청
+- Type-A vs Type-C 최종안 제안
+- DTR/RTS 지원 USB-UART 칩 선정
+- 5V 전원 설계 (PC USB 500mA 이내 동작)

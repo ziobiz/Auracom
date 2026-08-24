@@ -1,0 +1,16 @@
+# Generated/analysis artifacts
+pdf_analysis/
+pdf_analysis_thumbs/
+
+# Large vendor packages / installers
+*.exe
+Delv_auric.000
+
+# Original scan dump (too large for git)
+AuraCom_초기설계_정리본.pdf
+
+# Build outputs
+SensorTestTool/bin/
+SensorTestTool/obj/
+SensorTestTool/installer/output/
+SensorTestTool/installer/stage/
